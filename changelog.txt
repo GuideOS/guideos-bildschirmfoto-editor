@@ -1,0 +1,66 @@
+# Changelog
+
+Vollständige Nachverfolgung aller dokumentierten und implementierten Änderungen am **GuideOS Bildschirmfoto-Editor**.
+
+---
+
+## [3.2-0-combined] – 2026-11-28
+
+### Behoben
+- `ScreenshotEngine.capture_active_window()` sauber als `@staticmethod` innerhalb der Klasse `ScreenshotEngine` platziert und doppelte Funktionsdefinitionen außerhalb der Klasse entfernt.
+- Aufnahme-Logik für **Aktives Fenster** unter X11 (über Fenstergeometrie/-ID und ImageMagick `import`) sowie unter Wayland (über `gnome-screenshot -w` mit Vollbild-Fallback über `ScreenshotEngine._wayland_capture()`) funktionsfähig gemacht.
+
+### Implementiert & Enthalten im Stand `2.2.4-combined`
+- **Start- und Editor-Fenster (`StartWindow`, `EditorWindow`):** Adwaita-Fenster mit getrennter Persistenz für Fenstergröße und Maximierungsstatus (`window_states` für `start` und `editor`), **← Zurück**-Button zum Rückkehren in die Startansicht sowie HeaderBar-Menüs für Speicherordner und Info.
+- **Aufnahme-Engine (`ScreenshotEngine`):** Vollbild-, Bereichs- und Fensteraufnahmen für X11 und Wayland (GNOME Shell D-Bus, XDG Desktop Portal, `grim`, `gnome-screenshot`, `import`, `xdotool`, `xprop`, `wmctrl`) inklusive normalisiertem Zuschneiden (`_crop_pixbuf_normalized`).
+- **Bereichsauswahl-Overlay (`AreaSelectorWindow`):** Vollbild-Overlay mit blauem X11-Akzent (`~28 %` Deckkraft), Live-Maßanzeige (`Breite × Höhe`), automatischer Übernahme beim Loslassen der Maustaste und Abbruch per `ESC`.
+- **Countdown-Overlay (`CountdownOverlay`):** Grafischer Countdown für 3, 5 und 10 Sekunden mit automatischem Zurücksetzen des Timers auf „Sofort“ nach der Aufnahme.
+- **Werkzeugkasten & Zeichenfläche:** Zehn Werkzeuge (`Auswahl`, `Linie`, `Rechteck`, `Kreis`, `Pfeil`, `Text`, `Marker`, `Freihand`, `Verpixeln`, `Lupe`) mit werkzeugspezifischen Strichstärken (`tool_line_widths`), kontextabhängiger Aktivierung der Parameter-Dropdowns, `Gtk.ColorDialogButton`-Farbauswahl, Undo/Redo, Verschieben/Löschen ausgewählter Elemente sowie Zoomen per `Strg + Mausrad`.
+- **Ausgabe & Programmintegration:** PNG-Speichern über `Gtk.FileDialog`, Zwischenablage via `Gdk.ContentProvider` (`image/png`), **Öffnen mit…** mit Icon-Suche (`get_app_icon`, `find_installed_image_apps`), Speichern des zuletzt genutzten Programms (`default_app`, `default_app_name`) sowie Pixmap-Icon-Lader aus `/usr/share/pixmaps/`.
+
+---
+
+## [2.4.0] – Dokumentierter Stand (alte README)
+
+- Verzögerungen nach Aufnahmeklick angepasst (450/500/650 ms), damit das Startfenster sicher ausgeblendet ist.
+- Menü-Präfix auf `win.` korrigiert (`win.set-folder`, `win.info`), sodass Ordner- und Info-Aktionen in den Fenstern greifen.
+- Beenden-Button im Startfenster zentriert platziert.
+- Standard-Speicherordner auf `~/Bilder` mit Fallback auf `~/Pictures` festgelegt.
+- Hinweis: Im Header der alten README war teils `3.1.2` angegeben, während der Abschnitt „Änderungshistorie“ `3.0.8` als aktuellen Stand aufführte.
+
+---
+
+## [2.3.5] – Dokumentierter Stand (alte README)
+
+- HiDPI-Korrektur für die Bereichsauswahl ergänzt.
+- Auto-Zoom für kleine Auswahlen (< 300 px) eingeführt.
+- Transparentes Overlay mit Live-Maßanzeige und automatischer Übernahme beim Loslassen implementiert.
+- Werkzeugeinstellungen persistent in `~/.config/guideos-screenshot-editor.json` gespeichert.
+- Zwischenablage auf `Gdk.ContentProvider` (GTK4-nativ) umgestellt.
+- **Öffnen mit…** inklusive Icon-Erkennung und Speichern des letzten Programms umgesetzt.
+- Ältere Config-Schlüssel wie `hide_select_hint` aus den dokumentierten Einstellungen entfernt und Lizenz auf GPLv.3 vereinheitlicht.
+
+---
+
+## [2.3.0] – GTK3-Stand (archiviert)
+
+- Frühere GTK3-Version mit 52×52-Toolbar-Buttons und 44×44-Icons.
+- Marker auf 40 % Alpha ausgelegt.
+- In der alten README als X11-only-Stand (ohne Wayland-Unterstützung) beschrieben.
+
+## [2.2.5-combined] – 2026-11-28
+
+### Hinzugefügt
+- **Automatische Session-Erkennung (`is_wayland_session`):** Erkennt zuverlässig Wayland- und X11-Sitzungen.
+- **Wayland-Aufnahme-Pipeline:** Unterstützung für Vollbild- und Bereichsaufnahmen unter Wayland über GNOME Shell D-Bus (`org.gnome.Shell.Screenshot`), XDG Desktop Portal sowie CLI-Fallbacks (`grim`, `gnome-screenshot`).
+- **X11-Bereichskalibrierung:** Konfigurierbare Pixel-Offsets (`X11_AREA_X_OFFSET_PX = 1`, `X11_AREA_Y_OFFSET_PX = 22`) für eine exakte Übereinstimmung zwischen Auswahlrahmen und aufgenommenem Ausschnitt unter X11.
+- **Persistente Fensterzustände:** Speichert Fenstergrößen und Maximierungsstatus für Start- und Editorfenster in `~/.config/guideos-screenshot-editor.json`.
+
+### Geändert
+- **Startfenster-Layout (`StartWindow`):** Zentrierte Ausrichtung aller Bedienelemente (Modus-Buttons, Timer-Auswahl, Speicherpfad-Anzeige und Beenden-Button) sowie kompakte Standardgröße (`380 × 240`).
+- **Modus „Aktives Fenster“:** Wird unter Wayland automatisch ausgeblendet, da GNOME Shell den direkten Fensterzugriff über D-Bus einschränkt; unter X11 bleibt die Funktion inklusive Fensterdekoration (`xwininfo -frame`) aktiv.
+- **Werkzeug-Einstellungen:** Individuelle Strichstärken pro Zeichenwerkzeug sowie automatisches Hervorheben der aktiven Parameter-Auswahl in der Werkzeugleiste.
+
+### Behoben
+- Versatz bei der X11-Bereichsauswahl durch Kalibrierung der X- und Y-Koordinaten korrigiert.
+- Skalierungs- und Zuschnitt-Genauigkeit beim Zuschneiden von Wayland-Vollbildaufnahmen über `_crop_pixbuf_normalized` verbessert.
