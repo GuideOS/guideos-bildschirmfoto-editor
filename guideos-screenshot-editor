@@ -2533,6 +2533,11 @@ class StartWindow(Adw.ApplicationWindow):
             def _finished(rect):
                 area_w = selector.area.get_width()
                 area_h = selector.area.get_height()
+                selector.set_visible(False)
+                try:
+                    selector.unmap()
+                except Exception:
+                    pass
                 selector.close()
                 if rect is None:
                     self.set_visible(True)
@@ -2572,7 +2577,7 @@ class StartWindow(Adw.ApplicationWindow):
                             self.set_visible(True)
                             self.present()
                         return False
-                    GLib.timeout_add(150, _cap)
+                    GLib.timeout_add(250, _cap)
 
                 self._start_countdown(_do_capture)
 
@@ -2613,8 +2618,6 @@ class StartWindow(Adw.ApplicationWindow):
                     self.present()
                 return False
             GLib.timeout_add(500, _cap)
-
-        self._start_countdown(_do_capture)
 
 # ==============================================================================
 #  APP-EINSTIEGSPUNKT
