@@ -37,6 +37,9 @@ from gi.repository import Gtk, Adw, Gdk, GdkPixbuf, GLib, Gio
 APP_ID = "de.guideos.ScreenshotEditor"
 CONFIG_FILE = os.path.expanduser("~/.config/guideos-screenshot-editor.json")
 PIXMAPS_DIR = "/usr/share/pixmaps/"
+SOURCE_ICON_THEME_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "usr", "share", "icons"
+)
 
 X11_BLUE_RGB = (0.1451, 0.4510, 0.7490)
 OVERLAY_ALPHA = 0.28
@@ -267,92 +270,19 @@ def save_default_app(app_path, app_name):
     _save_config({"default_app": app_path, "default_app_name": app_name})
 
 # ==============================================================================
-#  ICON-LOADER & APP-ICONS
+#  APP-ICONS
 # ==============================================================================
 
-_ICON_CACHE = {}
-_ICON_DIR_LISTING = None
-
-
-def _get_dir_listing():
-    global _ICON_DIR_LISTING
-    if _ICON_DIR_LISTING is not None:
-        return _ICON_DIR_LISTING
-
-    import unicodedata
-    listing = {}
-    try:
-        for f in os.listdir(PIXMAPS_DIR):
-            key = unicodedata.normalize("NFC", f).lower()
-            listing[key] = f
-            base, _ = os.path.splitext(f)
-            key2 = unicodedata.normalize("NFC", base).lower()
-            listing.setdefault(key2, f)
-    except Exception as e:
-        print(f"✘ Kann {PIXMAPS_DIR} nicht lesen: {e}", flush=True)
-
-    _ICON_DIR_LISTING = listing
-    return listing
-
-
-def _find_icon_file(name):
-    import unicodedata
-    listing = _get_dir_listing()
-    extensions = [".png", ".svg", ".jpg", ".jpeg"]
-    if "." in name and name.rsplit(".", 1)[-1].lower() in (
-            "png", "svg", "jpg", "jpeg"):
-        candidates = [name]
-    else:
-        candidates = [name + ext for ext in extensions]
-
-    for cand in candidates:
-        key = unicodedata.normalize("NFC", cand).lower()
-        if key in listing:
-            return os.path.join(PIXMAPS_DIR, listing[key])
-    return None
-
-
-def load_pixmap_icon(custom_names, size):
-    for name in custom_names:
-        path = _find_icon_file(name)
-        if not path:
-            continue
-        key = (path, size)
-        if key in _ICON_CACHE:
-            texture = _ICON_CACHE[key]
-            img = Gtk.Image.new_from_paintable(texture)
-            img.set_pixel_size(size)
-            return img
-        try:
-            gfile = Gio.File.new_for_path(path)
-            texture = Gdk.Texture.new_from_file(gfile)
-            _ICON_CACHE[key] = texture
-            img = Gtk.Image.new_from_paintable(texture)
-            img.set_pixel_size(size)
-            return img
-        except Exception:
-            pass
-        try:
-            with open(path, "rb") as f:
-                data = f.read()
-            gbytes = GLib.Bytes.new(data)
-            texture = Gdk.Texture.new_from_bytes(gbytes)
-            _ICON_CACHE[key] = texture
-            img = Gtk.Image.new_from_paintable(texture)
-            img.set_pixel_size(size)
-            return img
-        except Exception:
-            pass
-        try:
-            pb = GdkPixbuf.Pixbuf.new_from_file(path)
-            texture = Gdk.Texture.new_from_pixbuf(pb)
-            _ICON_CACHE[key] = texture
-            img = Gtk.Image.new_from_paintable(texture)
-            img.set_pixel_size(size)
-            return img
-        except Exception:
-            pass
-    return None
+def load_tool_icon(icon_name, size):
+    display = Gdk.Display.get_default()
+    if display is None:
+        return None
+    theme = Gtk.IconTheme.get_for_display(display)
+    if not theme.has_icon(icon_name):
+        return None
+    image = Gtk.Image.new_from_icon_name(icon_name)
+    image.set_pixel_size(size)
+    return image
 
 
 def load_program_icon():
@@ -1090,8 +1020,8 @@ class TextInputDialog:
 
 class EditorWindow(Adw.ApplicationWindow):
 
-    TOOL_BTN_SIZE  = 42
-    TOOL_ICON_SIZE = 26
+    TOOL_BTN_SIZE  = 36
+    TOOL_ICON_SIZE = 22
 
     def __init__(self, image_pixbuf, on_back=None, **kwargs):
         super().__init__(**kwargs)
@@ -1167,7 +1097,7 @@ class EditorWindow(Adw.ApplicationWindow):
 
         self.tool_buttons = {}
 
-        def make_tool_button(tool_id, label, custom_names, fallback_icon):
+        def make_tool_button(tool_id, label, icon_name, fallback_icon):
             if tool_id:
                 b = Gtk.ToggleButton()
                 b.connect("toggled", self.on_tool_toggled, tool_id)
@@ -1176,47 +1106,45 @@ class EditorWindow(Adw.ApplicationWindow):
                 b = Gtk.Button()
 
             b.set_tooltip_text(label)
-            b.add_css_class("tool-button")
             b.set_size_request(self.TOOL_BTN_SIZE, self.TOOL_BTN_SIZE)
 
-            img = load_pixmap_icon(custom_names, self.TOOL_ICON_SIZE)
+            img = load_tool_icon(icon_name, self.TOOL_ICON_SIZE)
             if img is None:
                 img = Gtk.Image.new_from_icon_name(fallback_icon)
                 img.set_pixel_size(self.TOOL_ICON_SIZE)
+                img.set_size_request(self.TOOL_ICON_SIZE, self.TOOL_ICON_SIZE)
             b.set_child(img)
             return b
 
         select_btn    = make_tool_button(Tool.SELECT,    "Auswählen",
-                                         ["Auswahl.png", "Auswahl"],
-                                         "edit-select-all-symbolic")
+                                         "guideos-tool-select-symbolic",
+                                         "object-select-symbolic")
         line_btn      = make_tool_button(Tool.LINE,      "Linie",
-                                         ["Linie.png", "Linie"],
-                                         "draw-line-symbolic")
+                                         "guideos-tool-line-symbolic",
+                                         "tool-line-symbolic")
         rect_btn      = make_tool_button(Tool.RECT,      "Rechteck",
-                                         ["Quadrat.png", "Quadrat",
-                                          "Rechteck.png", "Rechteck"],
-                                         "checkbox-checked-symbolic")
+                                         "guideos-tool-rectangle-symbolic",
+                                         "tool-rectangle-symbolic")
         ellipse_btn   = make_tool_button(Tool.ELLIPSE,   "Kreis",
-                                         ["Kreis.png", "Kreis"],
-                                         "media-record-symbolic")
+                                         "guideos-tool-ellipse-symbolic",
+                                         "tool-circle-symbolic")
         arrow_btn     = make_tool_button(Tool.ARROW,     "Pfeil",
-                                         ["Pfeil.png", "Pfeil"],
-                                         "go-next-symbolic")
+                                         "guideos-tool-arrow-symbolic",
+                                         "arrow-right-symbolic")
         text_btn      = make_tool_button(Tool.TEXT,      "Text",
-                                         ["Text.png", "Text"],
-                                         "font-x-generic-symbolic")
+                                         "guideos-tool-text-symbolic",
+                                         "tool-text-symbolic")
         marker_btn    = make_tool_button(Tool.MARKER,    "Marker",
-                                         ["Marker.png", "Marker"],
+                                         "guideos-tool-marker-symbolic",
                                          "marker-symbolic")
         freehand_btn  = make_tool_button(Tool.FREEHAND,  "Freihand",
-                                         ["Freihand.png", "Freihand",
-                                          "Malen.png", "Malen"],
-                                         "input-tablet-symbolic")
+                                         "guideos-tool-freehand-symbolic",
+                                         "draw-freehand-symbolic")
         pixelate_btn  = make_tool_button(Tool.PIXELATE,  "Verpixeln",
-                                         ["Pixel.png", "Pixel"],
-                                         "image-x-generic-symbolic")
+                                         "guideos-tool-pixelate-symbolic",
+                                         "image-filter-symbolic")
         magnifier_btn = make_tool_button(Tool.MAGNIFIER, "Lupe",
-                                         ["Lupe.png", "Lupe"],
+                                         "guideos-tool-magnifier-symbolic",
                                          "zoom-in-symbolic")
 
         self.color_dialog = Gtk.ColorDialog()
@@ -1267,12 +1195,12 @@ class EditorWindow(Adw.ApplicationWindow):
         }
 
         undo_btn = make_tool_button(None, "Rückgängig",
-                                    ["zurueck.png", "zurueck", "undo.png"],
+                                    "guideos-tool-undo-symbolic",
                                     "edit-undo-symbolic")
         undo_btn.connect("clicked", self.on_undo_clicked)
 
         redo_btn = make_tool_button(None, "Wiederholen",
-                                    ["vor.png", "vor", "redo.png"],
+                                    "guideos-tool-redo-symbolic",
                                     "edit-redo-symbolic")
         redo_btn.connect("clicked", self.on_redo_clicked)
 
@@ -1380,8 +1308,6 @@ class EditorWindow(Adw.ApplicationWindow):
 
         _apply_css(
             """
-            .tool-button { border-radius: 8px; padding: 0; }
-
             .destructive-quit-btn {
                 background-color: #c62828;
                 color: #ffffff;
@@ -2627,6 +2553,14 @@ class GuideOSApp(Adw.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID)
         self.start_window = None
+        self.connect("startup", self._register_custom_icon_path)
+
+    def _register_custom_icon_path(self, _app):
+        display = Gdk.Display.get_default()
+        if display is not None and os.path.isdir(SOURCE_ICON_THEME_DIR):
+            Gtk.IconTheme.get_for_display(display).add_search_path(
+                SOURCE_ICON_THEME_DIR
+            )
 
     def do_activate(self):
         if self.start_window is None:

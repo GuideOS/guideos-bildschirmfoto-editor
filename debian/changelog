@@ -1,3 +1,14 @@
+guideos-screenshot-editor (3.2.1) unstable; urgency=medium
+
+  * Replaced bundled PNG tool pixmaps with scalable symbolic SVG icons and
+    GTK icon-theme fallbacks; installed the new action icons with the package.
+  * Reduced toolbar button sizes from 42 to 36 px and icon sizes from 26 to
+    22 px.
+  * Updated the desktop categories to Graphics and X-GuideOS.
+  * Removed the obsolete PNG pixmaps from usr/share/pixmaps/.
+
+ -- Actionschnitzel <actionschnitzel@guideos.de>  Sat, 05 Dec 2026 18:52:00 +0100
+
 guideos-screenshot-editor (3.2) unstable; urgency=medium
 
   * Fixed active-window capture on X11 and Wayland, and corrected the
