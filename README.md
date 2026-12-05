@@ -14,7 +14,7 @@ Der Bildschirmfoto-Editor bietet drei Aufnahmemöglichkeiten:
 
 - **Bereich auswählen:** Einen beliebigen Bildschirmbereich mit der Maus markieren.
 - **Ganzer Bildschirm:** Den gesamten Bildschirm aufnehmen.
-- **Aktives Fenster:** Das aktuell fokussierte Fenster inklusive Fensterdekoration aufnehmen (nur unter X11).
+- **Aktives Fenster:** Das nach dem Ausblenden des Editors fokussierte Fenster inklusive Fensterdekoration aufnehmen (unter X11 und GNOME Wayland).
 
 Zusätzlich steht ein Timer mit folgenden Verzögerungen zur Verfügung:
 
@@ -97,7 +97,11 @@ Unter Wayland verwendet das Programm mehrere Aufnahmewege mit automatischer Rüc
 3. `grim`
 4. `gnome-screenshot`
 
-Die Aufnahme des aktiven Fensters ist unter Wayland derzeit deaktiviert.
+Für die Aufnahme des fokussierten Fensters wird zuerst GNOME Shells
+`ScreenshotWindow`-D-Bus-Methode verwendet. Falls sie nicht verfügbar ist,
+wird `gnome-screenshot -w` versucht. Als weitere Rückfallmöglichkeit öffnet
+sich das interaktive XDG Screenshot-Portal, über das das Fenster ausgewählt
+werden kann.
 
 ## Einstellungen
 
@@ -141,7 +145,7 @@ Zusätzliche Programme für die Bildschirmaufnahme:
 | xwininfo | Ermitteln der Fenstergeometrie unter X11 |
 | gdbus | GNOME-Shell-Aufnahmen unter Wayland |
 | grim | Optionaler Wayland-Fallback |
-| gnome-screenshot | Optionaler Wayland-Fallback |
+| gnome-screenshot | Optionaler Wayland-Fallback und Fensteraufnahme |
 
 ## Installation unter Debian
 

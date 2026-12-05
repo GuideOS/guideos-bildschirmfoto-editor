@@ -435,8 +435,10 @@ class ScreenshotEngine:
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
             if res.returncode == 0 and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
                 return GdkPixbuf.Pixbuf.new_from_file(tmp_path)
-        except Exception:
-            pass
+            print(f"GNOME-Shell-Fensteraufnahme fehlgeschlagen: "
+                  f"{res.stderr.strip() or res.stdout.strip() or res.returncode}")
+        except Exception as e:
+            print(f"GNOME-Shell-Fensteraufnahme fehlgeschlagen: {e}")
         finally:
             if os.path.exists(tmp_path):
                 try:
@@ -452,11 +454,12 @@ class ScreenshotEngine:
             token = f"guideos_{uuid.uuid4().hex[:8]}"
             sender = bus.get_unique_name().lstrip(":").replace(".", "_")
             req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
-            result_holder = {"uri": None, "done": False}
+            result_holder = {"uri": None, "done": False, "response": None}
             loop = GLib.MainLoop()
 
             def _on_response(_conn, _sender, _path, _iface, _sig, params):
                 resp_code, results = params.unpack()
+                result_holder["response"] = resp_code
                 if resp_code == 0 and isinstance(results, dict):
                     result_holder["uri"] = results.get("uri")
                 result_holder["done"] = True
@@ -491,13 +494,18 @@ class ScreenshotEngine:
             def _on_timeout():
                 if not result_holder["done"]:
                     result_holder["done"] = True
+                    result_holder["timed_out"] = True
                     loop.quit()
                 return False
 
-            timer_id = GLib.timeout_add(8000, _on_timeout)
+            result_holder["timed_out"] = False
+            timer_id = GLib.timeout_add(
+                120000 if interactive else 8000, _on_timeout
+            )
             if not result_holder["done"]:
                 loop.run()
-            GLib.source_remove(timer_id)
+            if not result_holder["timed_out"]:
+                GLib.source_remove(timer_id)
             bus.signal_unsubscribe(sub_id)
 
             uri = result_holder["uri"]
@@ -510,8 +518,15 @@ class ScreenshotEngine:
                     except Exception:
                         pass
                     return pb
-        except Exception:
-            pass
+            if result_holder["response"] not in (None, 0):
+                print(f"Screenshot-Portal abgebrochen (Antwort "
+                      f"{result_holder['response']})")
+            elif result_holder["timed_out"]:
+                print("Screenshot-Portal: Zeitüberschreitung")
+            else:
+                print("Screenshot-Portal lieferte kein Screenshot-Bild")
+        except Exception as e:
+            print(f"Screenshot-Portal fehlgeschlagen: {e}")
         return None
 
     @staticmethod
@@ -704,7 +719,42 @@ class ScreenshotEngine:
     @staticmethod
     def capture_active_window():
         if is_wayland_session():
-            print("✘ Aktives Fenster ist unter Wayland derzeit deaktiviert")
+            pb = ScreenshotEngine._gnome_shell_dbus_window_capture(
+                flash=False, include_cursor=False, include_frame=True
+            )
+            if pb is not None:
+                print(f"✔ Aufnahme (Wayland Fenster): {pb.get_width()}x{pb.get_height()}")
+                return pb
+
+            if ScreenshotEngine._has("gnome-screenshot"):
+                fd, tmp = tempfile.mkstemp(suffix=".png", prefix="gs_wayland_win_")
+                os.close(fd)
+                try:
+                    result = subprocess.run(
+                        ["gnome-screenshot", "-w", "-f", tmp],
+                        capture_output=True, text=True, timeout=15,
+                    )
+                    if (result.returncode == 0 and os.path.exists(tmp)
+                            and os.path.getsize(tmp) > 0):
+                        pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
+                        print(f"✔ Aufnahme (Wayland Fenster): {pb.get_width()}x{pb.get_height()}")
+                        return pb
+                    print(f"✘ gnome-screenshot Fensteraufnahme fehlgeschlagen: "
+                          f"{result.stderr.strip() or result.returncode}")
+                except Exception as e:
+                    print(f"✘ gnome-screenshot Fensteraufnahme fehlgeschlagen: {e}")
+                finally:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+
+            pb = ScreenshotEngine._xdg_portal_capture(interactive=True)
+            if pb is not None:
+                print(f"✔ Aufnahme (Wayland Screenshot-Portal): "
+                      f"{pb.get_width()}x{pb.get_height()}")
+                return pb
+
+            print("✘ Wayland-Fensteraufnahme fehlgeschlagen; "
+                  "Screenshot-Portal oder gnome-screenshot wird benötigt")
             return None
 
         # X11 Pfad: Bereich inkl. Dekoration vom Root-Fenster ausschneiden
@@ -1161,6 +1211,10 @@ class EditorWindow(Adw.ApplicationWindow):
         self.font_sizes       = [12, 14, 16, 18, 20, 24, 28, 32, 36, 48]
         self.magnifier_scales = [1.5, 2.0, 2.5, 3.0, 4.0, 5.0]
         self.pixel_sizes      = [4, 6, 8, 10, 12, 16, 20, 24, 32]
+        self.zoom_percentages = [
+            5, 10, 20, 25, 33, 40, 50, 67, 75, 80, 90, 100, 125, 150,
+            200, 300, 400, 500, 750, 1000,
+        ]
 
         linewidth_box = self._make_value_dropdown(
             "Strichgröße", self.line_widths, "px",
@@ -1181,11 +1235,19 @@ class EditorWindow(Adw.ApplicationWindow):
             on_change=lambda v: (setattr(self, "pixel_size", int(v)),
                                  self._persist()),
             initial=self.pixel_size)
+        initial_zoom_percent = min(
+            self.zoom_percentages,
+            key=lambda percent: abs(percent / 100.0 - self.zoom_level))
+        zoom_box = self._make_value_dropdown(
+            "Skalierung", self.zoom_percentages, "%",
+            on_change=self._on_zoom_selected,
+            initial=initial_zoom_percent)
 
         self.linewidth_dropdown = linewidth_box.get_last_child()
         self.textsize_dropdown = textsize_box.get_last_child()
         self.magnifier_dropdown = magnifier_box.get_last_child()
         self.pixelsize_dropdown = pixelsize_box.get_last_child()
+        self.zoom_dropdown = zoom_box.get_last_child()
 
         self.param_controls = {
             "linewidth": (linewidth_box, self.linewidth_dropdown),
@@ -1226,6 +1288,7 @@ class EditorWindow(Adw.ApplicationWindow):
         toolbar.append(textsize_box)
         toolbar.append(magnifier_box)
         toolbar.append(pixelsize_box)
+        toolbar.append(zoom_box)
 
         header = Adw.HeaderBar()
 
@@ -1632,6 +1695,13 @@ class EditorWindow(Adw.ApplicationWindow):
         self._persist()
         return True
 
+    def _on_zoom_selected(self, percentage):
+        if self._syncing_dropdowns:
+            return
+        self.zoom_level = float(percentage) / 100.0
+        self.update_zoom()
+        self._persist()
+
     def update_zoom(self):
         w = max(1, int(self.image_width  * self.zoom_level))
         h = max(1, int(self.image_height * self.zoom_level))
@@ -1639,6 +1709,11 @@ class EditorWindow(Adw.ApplicationWindow):
         self.drawing_area.queue_draw()
         self.set_title(
             f"GuideOS Bildschirmfoto-Editor ({int(self.zoom_level*100)}%)")
+        selected_percent = min(
+            self.zoom_percentages,
+            key=lambda percent: abs(percent / 100.0 - self.zoom_level))
+        self._set_dropdown_value(
+            self.zoom_dropdown, self.zoom_percentages, selected_percent)
 
     def screen_to_image_coords(self, sx, sy):
         ix = max(0, min(sx / self.zoom_level, self.image_width))
@@ -2242,8 +2317,6 @@ class StartWindow(Adw.ApplicationWindow):
         )
         btn_win.connect("clicked", self.on_window_clicked)
         self.btn_win = btn_win
-        if is_wayland_session():
-            btn_win.set_visible(False)
 
         timer_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         timer_box.set_halign(Gtk.Align.CENTER)
@@ -2360,7 +2433,9 @@ class StartWindow(Adw.ApplicationWindow):
                 "Ganzer Bildschirm:\n"
                 "• Nimmt alle Monitore zusammen auf\n\n"
                 "Aktives Fenster:\n"
-                "• Erfasst das gerade fokussierte Fenster (inkl. Dekoration)\n\n"
+                "• Erfasst das nach dem Ausblenden fokussierte Fenster "
+                "(inkl. Dekoration; unter Wayland mit GNOME Shell oder "
+                "gnome-screenshot)\n\n"
                 "Timer:\n"
                 "• 0 / 3 / 5 / 10 Sekunden Verzögerung"))
         dlg.add_response("close", "Schließen")
@@ -2544,6 +2619,8 @@ class StartWindow(Adw.ApplicationWindow):
                     self.present()
                 return False
             GLib.timeout_add(500, _cap)
+
+        self._start_countdown(_do_capture)
 
 # ==============================================================================
 #  APP-EINSTIEGSPUNKT

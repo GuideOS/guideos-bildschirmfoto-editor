@@ -4,6 +4,13 @@ guideos-screenshot-editor (3.2.1) unstable; urgency=medium
     GTK icon-theme fallbacks; installed the new action icons with the package.
   * Reduced toolbar button sizes from 42 to 36 px and icon sizes from 26 to
     22 px.
+  * Added a zoom percentage dropdown that stays synchronized with Ctrl+mouse
+    wheel zoom and remembers the selected scale.
+  * Enabled focused-window capture on Wayland through GNOME Shell's
+    ScreenshotWindow D-Bus method, with gnome-screenshot as a fallback.
+  * Fixed the active-window button not starting its capture callback.
+  * Added the interactive XDG Screenshot portal as a fallback when Wayland
+    denies direct window capture.
   * Updated the desktop categories to Graphics and X-GuideOS.
   * Removed the obsolete PNG pixmaps from usr/share/pixmaps/.
 
