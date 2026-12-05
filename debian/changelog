@@ -1,4 +1,4 @@
-guideos-screenshot-editor (3.2.1) unstable; urgency=medium
+guideos-screenshot-editor (3.2.2) unstable; urgency=medium
 
   * Replaced bundled PNG tool pixmaps with scalable symbolic SVG icons and
     GTK icon-theme fallbacks; installed the new action icons with the package.

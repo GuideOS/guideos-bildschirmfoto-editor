@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import warnings
+import threading
 from datetime import datetime
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
@@ -612,45 +613,6 @@ class ScreenshotEngine:
             return pb
 
     @staticmethod
-    def _get_active_x11_window_geometry():
-        """Ermittelt (x, y, w, h) des aktiven Fensters unter X11 INKLUSIVE Dekoration."""
-        if not ScreenshotEngine._has("xdotool") or not ScreenshotEngine._has("xwininfo"):
-            return None
-
-        try:
-            r = subprocess.run(
-                ["xdotool", "getactivewindow"],
-                capture_output=True, text=True, timeout=2
-            )
-            if r.returncode != 0 or not r.stdout.strip():
-                return None
-            win_id = r.stdout.strip()
-
-            r_info = subprocess.run(
-                ["xwininfo", "-id", win_id, "-frame"],
-                capture_output=True, text=True, timeout=2
-            )
-
-            if r_info.returncode == 0:
-                info = r_info.stdout
-                match_x = re.search(r"Absolute upper-left X:\s+(-?\d+)", info)
-                match_y = re.search(r"Absolute upper-left Y:\s+(-?\d+)", info)
-                match_w = re.search(r"Width:\s+(\d+)", info)
-                match_h = re.search(r"Height:\s+(\d+)", info)
-
-                if match_x and match_y and match_w and match_h:
-                    return (
-                        int(match_x.group(1)),
-                        int(match_y.group(1)),
-                        int(match_w.group(1)),
-                        int(match_h.group(1))
-                    )
-        except Exception as e:
-            print(f"xdotool/xwininfo Fenstergeometrie fehlgeschlagen: {e}")
-
-        return None
-
-    @staticmethod
     def capture_fullscreen():
         if is_wayland_session():
             pb = ScreenshotEngine._wayland_capture()
@@ -757,44 +719,9 @@ class ScreenshotEngine:
                   "Screenshot-Portal oder gnome-screenshot wird benötigt")
             return None
 
-        # X11 Pfad: Bereich inkl. Dekoration vom Root-Fenster ausschneiden
-        geom = ScreenshotEngine._get_active_x11_window_geometry()
-        if geom is not None:
-            x, y, w, h = geom
-            pb = ScreenshotEngine.capture_area(x, y, w, h)
-            if pb is not None:
-                print(f"✔ Aufnahme (Aktives Fenster inkl. Dekoration): {pb.get_width()}x{pb.get_height()}")
-                return pb
-
-        # Fallback, wenn xwininfo fehlschlägt: ImageMagick direkt fragen
-        print("⚠ xwininfo fehlgeschlagen, nutze ImageMagick-Fallback")
-        if ScreenshotEngine._has("xdotool") and ScreenshotEngine._has("import"):
-            try:
-                r = subprocess.run(
-                    ["xdotool", "getactivewindow"],
-                    capture_output=True, text=True, timeout=3
-                )
-                if r.returncode == 0 and r.stdout.strip():
-                    win_id = r.stdout.strip()
-                    fd, tmp = tempfile.mkstemp(suffix=".png", prefix="gs_win_")
-                    os.close(fd)
-                    try:
-                        r2 = subprocess.run(
-                            ["import", "-window", win_id, tmp],
-                            capture_output=True, timeout=15, stdin=subprocess.DEVNULL
-                        )
-                        if r2.returncode == 0 and os.path.exists(tmp) and os.path.getsize(tmp) > 0:
-                            pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
-                            print(f"✔ Aufnahme (Fenster ID {win_id} via import): {pb.get_width()}x{pb.get_height()}")
-                            return pb
-                    finally:
-                        try:
-                            os.unlink(tmp)
-                        except Exception:
-                            pass
-            except Exception as e:
-                print(f"✘ Fehler bei Fensteraufnahme: {e}")
-
+        # X11 wird nicht unterstützt
+        print("✘ Aktives Fenster Screenshot wird unter X11 nicht unterstützt. "
+              "Bitte benutzen Sie die Bereichsauswahl stattdessen.")
         return None
 
 # ==============================================================================
@@ -2309,14 +2236,16 @@ class StartWindow(Adw.ApplicationWindow):
         )
         btn_full.connect("clicked", self.on_fullscreen_clicked)
 
-        btn_win = _make_mode_button(
-            "window-symbolic",
-            "Aktives Fenster",
-            "Das gerade fokussierte Fenster",
-            suggested=False,
-        )
-        btn_win.connect("clicked", self.on_window_clicked)
-        self.btn_win = btn_win
+        btn_win = None
+        if is_wayland_session():
+            btn_win = _make_mode_button(
+                "window-symbolic",
+                "Aktives Fenster",
+                "Das gerade fokussierte Fenster",
+                suggested=False,
+            )
+            btn_win.connect("clicked", self.on_window_clicked)
+            self.btn_win = btn_win
 
         timer_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         timer_box.set_halign(Gtk.Align.CENTER)
@@ -2373,7 +2302,8 @@ class StartWindow(Adw.ApplicationWindow):
         main_box.append(title)
         main_box.append(btn_area)
         main_box.append(btn_full)
-        main_box.append(btn_win)
+        if btn_win is not None:
+            main_box.append(btn_win)
         main_box.append(timer_box)
         main_box.append(info)
         main_box.append(self.folder_label)
@@ -2592,16 +2522,26 @@ class StartWindow(Adw.ApplicationWindow):
         self.set_visible(False)
 
         def _do_capture():
-            def _cap():
+            def _cap_in_thread():
                 try:
+                    print("🔍 Starte capture_fullscreen() im Thread...")
                     pb = ScreenshotEngine.capture_fullscreen()
-                    self._open_editor(pb)
+                    if pb is None:
+                        print("✘ capture_fullscreen() returned None")
+                    else:
+                        print(f"✓ Screenshot captured: {pb.get_width()}x{pb.get_height()}")
+                    
+                    # Rufe UI-Update vom GUI-Thread aus auf
+                    GLib.idle_add(lambda: self._open_editor(pb))
                 except Exception as e:
                     print(f"✘ Fehler bei der Vollbildaufnahme: {e}")
-                    self.set_visible(True)
-                    self.present()
-                return False
-            GLib.timeout_add(350, _cap)
+                    import traceback
+                    traceback.print_exc()
+                    GLib.idle_add(lambda: (self.set_visible(True), self.present()))
+            
+            # Starte in separatem Thread, um GTK nicht zu blockieren
+            thread = threading.Thread(target=_cap_in_thread, daemon=True)
+            thread.start()
 
         self._start_countdown(_do_capture)
 
@@ -2609,16 +2549,26 @@ class StartWindow(Adw.ApplicationWindow):
         self.set_visible(False)
 
         def _do_capture():
-            def _cap():
+            def _cap_in_thread():
                 try:
+                    print("🔍 Starte capture_active_window() im Thread...")
                     pb = ScreenshotEngine.capture_active_window()
-                    self._open_editor(pb)
+                    if pb is None:
+                        print("✘ capture_active_window() returned None")
+                    else:
+                        print(f"✓ Screenshot captured: {pb.get_width()}x{pb.get_height()}")
+                    
+                    # Rufe UI-Update vom GUI-Thread aus auf
+                    GLib.idle_add(lambda: self._open_editor(pb))
                 except Exception as e:
                     print(f"✘ Fehler bei der Fensteraufnahme: {e}")
-                    self.set_visible(True)
-                    self.present()
-                return False
-            GLib.timeout_add(500, _cap)
+                    import traceback
+                    traceback.print_exc()
+                    GLib.idle_add(lambda: (self.set_visible(True), self.present()))
+            
+            # Starte in separatem Thread, um GTK nicht zu blockieren
+            thread = threading.Thread(target=_cap_in_thread, daemon=True)
+            thread.start()
 
         self._start_countdown(_do_capture)
 
