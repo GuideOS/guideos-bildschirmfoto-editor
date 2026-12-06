@@ -3,6 +3,8 @@
 Vollständige Nachverfolgung aller dokumentierten und implementierten Änderungen am **GuideOS Bildschirmfoto-Editor**.
 
 ---
+## [3.3.4] - 2026-12-06
+Screenshot Zeit bei "ganzem Bildschirm" unter X11 verkürzt
 
 ## [3.2.3] – 2026-12-06
 
