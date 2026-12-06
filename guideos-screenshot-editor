@@ -386,407 +386,459 @@ class Tool:
 #  SCREENSHOT-ENGINE (Wayland D-Bus/Portal + X11)
 # ==============================================================================
 
+
 class ScreenshotEngine:
-    @staticmethod
-    def _has(cmd):
-        return shutil.which(cmd) is not None
 
-    @staticmethod
-    def _gnome_shell_dbus_capture(flash=False, include_cursor=False):
-        fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="gs_dbus_")
-        os.close(fd)
+  @staticmethod
+  def _has(cmd):
+    return shutil.which(cmd) is not None
+
+  @staticmethod
+  def _gnome_shell_dbus_capture(flash=False, include_cursor=False):
+    fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="gs_dbus_")
+    os.close(fd)
+    try:
+      cmd = [
+          "gdbus",
+          "call",
+          "--session",
+          "--dest",
+          "org.gnome.Shell.Screenshot",
+          "--object-path",
+          "/org/gnome/Shell/Screenshot",
+          "--method",
+          "org.gnome.Shell.Screenshot.Screenshot",
+          "true" if include_cursor else "false",
+          "true" if flash else "false",
+          tmp_path,
+      ]
+      res = subprocess.run(cmd, capture_output=True, text=True, timeout=1)
+      if (
+          res.returncode == 0
+          and os.path.exists(tmp_path)
+          and os.path.getsize(tmp_path) > 0
+      ):
+        return GdkPixbuf.Pixbuf.new_from_file(tmp_path)
+    except Exception:
+      pass
+    finally:
+      if os.path.exists(tmp_path):
         try:
-            cmd = [
-                "gdbus", "call", "--session",
-                "--dest", "org.gnome.Shell.Screenshot",
-                "--object-path", "/org/gnome/Shell/Screenshot",
-                "--method", "org.gnome.Shell.Screenshot.Screenshot",
-                "true" if include_cursor else "false",
-                "true" if flash else "false",
-                tmp_path,
-            ]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-            if res.returncode == 0 and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
-                return GdkPixbuf.Pixbuf.new_from_file(tmp_path)
+          os.unlink(tmp_path)
         except Exception:
+          pass
+    return None
+
+  @staticmethod
+  def _xdg_portal_capture(interactive=False):
+    try:
+      bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+      token = f"guideos_{uuid.uuid4().hex[:8]}"
+      sender = bus.get_unique_name().lstrip(":").replace(".", "_")
+      req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
+      result_holder = {"uri": None, "done": False}
+      loop = GLib.MainLoop()
+
+      def _on_response(_conn, _sender, _path, _iface, _sig, params):
+        resp_code, results = params.unpack()
+        if resp_code == 0 and isinstance(results, dict):
+          result_holder["uri"] = results.get("uri")
+        result_holder["done"] = True
+        loop.quit()
+
+      sub_id = bus.signal_subscribe(
+          "org.freedesktop.portal.Desktop",
+          "org.freedesktop.portal.Request",
+          "Response",
+          req_path,
+          None,
+          Gio.DBusSignalFlags.NO_MATCH_RULE,
+          _on_response,
+      )
+
+      opts = {
+          "handle_token": GLib.Variant("s", token),
+          "interactive": GLib.Variant("b", bool(interactive)),
+      }
+      bus.call_sync(
+          "org.freedesktop.portal.Desktop",
+          "/org/freedesktop/portal/desktop",
+          "org.freedesktop.portal.Screenshot",
+          "Screenshot",
+          GLib.Variant("(sa{sv})", ("", opts)),
+          None,
+          Gio.DBusCallFlags.NONE,
+          1500,
+          None,
+      )
+
+      def _on_timeout():
+        if not result_holder["done"]:
+          result_holder["done"] = True
+          loop.quit()
+        return False
+
+      timer_id = GLib.timeout_add(1200, _on_timeout)
+      if not result_holder["done"]:
+        loop.run()
+      GLib.source_remove(timer_id)
+      bus.signal_unsubscribe(sub_id)
+
+      uri = result_holder["uri"]
+      if uri and uri.startswith("file://"):
+        path = GLib.filename_from_uri(uri)[0]
+        if path and os.path.exists(path):
+          pb = GdkPixbuf.Pixbuf.new_from_file(path)
+          try:
+            os.unlink(path)
+          except Exception:
             pass
-        finally:
-            if os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except Exception:
-                    pass
-        return None
+          return pb
+    except Exception:
+      pass
+    return None
 
-    @staticmethod
-    def _gnome_shell_dbus_window_capture(flash=False, include_cursor=False, include_frame=True):
-        fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="gs_dbus_win_")
-        os.close(fd)
+  @staticmethod
+  def _wayland_capture():
+    pb = ScreenshotEngine._gnome_shell_dbus_capture(
+        flash=False, include_cursor=False
+    )
+    if pb is not None:
+      return pb
+
+    pb = ScreenshotEngine._xdg_portal_capture(interactive=False)
+    if pb is not None:
+      return pb
+
+    fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="guideos_wayland_")
+    os.close(fd)
+    try:
+      if ScreenshotEngine._has("grim"):
+        res = subprocess.run(
+            ["grim", tmp_path], capture_output=True, text=True, timeout=1.5
+        )
+        if (
+            res.returncode == 0
+            and os.path.exists(tmp_path)
+            and os.path.getsize(tmp_path) > 0
+        ):
+          return GdkPixbuf.Pixbuf.new_from_file(tmp_path)
+
+      if ScreenshotEngine._has("gnome-screenshot"):
+        res = subprocess.run(
+            ["gnome-screenshot", "-f", tmp_path],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+        )
+        if (
+            res.returncode == 0
+            and os.path.exists(tmp_path)
+            and os.path.getsize(tmp_path) > 0
+        ):
+          return GdkPixbuf.Pixbuf.new_from_file(tmp_path)
+    except subprocess.TimeoutExpired:
+      print("Wayland-Screenshot-Tool Zeitüberschreitung (übersprungen)")
+    except Exception as e:
+      print(f"Wayland-Fallback fehlgeschlagen: {e}")
+    finally:
+      if os.path.exists(tmp_path):
         try:
-            cmd = [
-                "gdbus", "call", "--session",
-                "--dest", "org.gnome.Shell.Screenshot",
-                "--object-path", "/org/gnome/Shell/Screenshot",
-                "--method", "org.gnome.Shell.Screenshot.ScreenshotWindow",
-                "true" if include_frame else "false",
-                "true" if include_cursor else "false",
-                "true" if flash else "false",
-                tmp_path,
-            ]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
-            if res.returncode == 0 and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
-                return GdkPixbuf.Pixbuf.new_from_file(tmp_path)
-            print(f"GNOME-Shell-Fensteraufnahme fehlgeschlagen: "
-                  f"{res.stderr.strip() or res.stdout.strip() or res.returncode}")
-        except Exception as e:
-            print(f"GNOME-Shell-Fensteraufnahme fehlgeschlagen: {e}")
-        finally:
-            if os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except Exception:
-                    pass
-        return None
-
-    @staticmethod
-    def _xdg_portal_capture(interactive=False):
-        try:
-            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-            token = f"guideos_{uuid.uuid4().hex[:8]}"
-            sender = bus.get_unique_name().lstrip(":").replace(".", "_")
-            req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
-            result_holder = {"uri": None, "done": False, "response": None}
-            loop = GLib.MainLoop()
-
-            def _on_response(_conn, _sender, _path, _iface, _sig, params):
-                resp_code, results = params.unpack()
-                result_holder["response"] = resp_code
-                if resp_code == 0 and isinstance(results, dict):
-                    result_holder["uri"] = results.get("uri")
-                result_holder["done"] = True
-                loop.quit()
-
-            sub_id = bus.signal_subscribe(
-                "org.freedesktop.portal.Desktop",
-                "org.freedesktop.portal.Request",
-                "Response",
-                req_path,
-                None,
-                Gio.DBusSignalFlags.NO_MATCH_RULE,
-                _on_response,
-            )
-
-            opts = {
-                "handle_token": GLib.Variant("s", token),
-                "interactive": GLib.Variant("b", bool(interactive)),
-            }
-            bus.call_sync(
-                "org.freedesktop.portal.Desktop",
-                "/org/freedesktop/portal/desktop",
-                "org.freedesktop.portal.Screenshot",
-                "Screenshot",
-                GLib.Variant("(sa{sv})", ("", opts)),
-                None,
-                Gio.DBusCallFlags.NONE,
-                10000,
-                None,
-            )
-
-            def _on_timeout():
-                if not result_holder["done"]:
-                    result_holder["done"] = True
-                    result_holder["timed_out"] = True
-                    loop.quit()
-                return False
-
-            result_holder["timed_out"] = False
-            timer_id = GLib.timeout_add(
-                120000 if interactive else 8000, _on_timeout
-            )
-            if not result_holder["done"]:
-                loop.run()
-            if not result_holder["timed_out"]:
-                GLib.source_remove(timer_id)
-            bus.signal_unsubscribe(sub_id)
-
-            uri = result_holder["uri"]
-            if uri and uri.startswith("file://"):
-                path = GLib.filename_from_uri(uri)[0]
-                if path and os.path.exists(path):
-                    pb = GdkPixbuf.Pixbuf.new_from_file(path)
-                    try:
-                        os.unlink(path)
-                    except Exception:
-                        pass
-                    return pb
-            if result_holder["response"] not in (None, 0):
-                print(f"Screenshot-Portal abgebrochen (Antwort "
-                      f"{result_holder['response']})")
-            elif result_holder["timed_out"]:
-                print("Screenshot-Portal: Zeitüberschreitung")
-            else:
-                print("Screenshot-Portal lieferte kein Screenshot-Bild")
-        except Exception as e:
-            print(f"Screenshot-Portal fehlgeschlagen: {e}")
-        return None
-
-    @staticmethod
-    def _wayland_capture():
-        pb = ScreenshotEngine._gnome_shell_dbus_capture(flash=False, include_cursor=False)
-        if pb is not None:
-            return pb
-
-        pb = ScreenshotEngine._xdg_portal_capture(interactive=False)
-        if pb is not None:
-            return pb
-
-        fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="guideos_wayland_")
-        os.close(fd)
-        try:
-            if ScreenshotEngine._has("grim"):
-                res = subprocess.run(["grim", tmp_path], capture_output=True, text=True, timeout=2)
-                if res.returncode == 0 and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
-                    return GdkPixbuf.Pixbuf.new_from_file(tmp_path)
-
-            if ScreenshotEngine._has("gnome-screenshot"):
-                res = subprocess.run(["gnome-screenshot", "-f", tmp_path], capture_output=True, text=True, timeout=2)
-                if res.returncode == 0 and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
-                    return GdkPixbuf.Pixbuf.new_from_file(tmp_path)
-        except subprocess.TimeoutExpired:
-            print("Wayland-Screenshot-Tool Zeitüberschreitung (übersprungen)")
-        except Exception as e:
-            print(f"Wayland-Fallback fehlgeschlagen: {e}")
-        finally:
-            if os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except Exception:
-                    pass
-        return None
-
-    @staticmethod
-    def _crop_pixbuf(pb, x, y, w, h):
-        if pb is None:
-            return None
-        pw, ph = pb.get_width(), pb.get_height()
-        if pw <= 0 or ph <= 0:
-            return None
-        sx = max(0, min(int(x), pw - 1))
-        sy = max(0, min(int(y), ph - 1))
-        sw = max(1, min(int(w), pw - sx))
-        sh = max(1, min(int(h), ph - sy))
-        try:
-            return pb.new_subpixbuf(sx, sy, sw, sh)
+          os.unlink(tmp_path)
         except Exception:
-            return pb
+          pass
+    return None
 
-    @staticmethod
-    def _crop_pixbuf_normalized(pb, x, y, w, h, logical_w=None, logical_h=None):
-        if pb is None:
-            return None
-        pw, ph = pb.get_width(), pb.get_height()
-        if pw <= 0 or ph <= 0:
-            return None
+  @staticmethod
+  def _crop_pixbuf(pb, x, y, w, h):
+    if pb is None:
+      return None
+    pw, ph = pb.get_width(), pb.get_height()
+    if pw <= 0 or ph <= 0:
+      return None
+    sx = max(0, min(int(x), pw - 1))
+    sy = max(0, min(int(y), ph - 1))
+    sw = max(1, min(int(w), pw - sx))
+    sh = max(1, min(int(h), ph - sy))
+    try:
+      return pb.new_subpixbuf(sx, sy, sw, sh)
+    except Exception:
+      return pb
 
-        if logical_w and logical_h and logical_w > 0 and logical_h > 0:
-            sx_ratio = pw / float(logical_w)
-            sy_ratio = ph / float(logical_h)
-            x_end = x + w
-            y_end = y + h
-            px = int(round(x * sx_ratio))
-            py = int(round(y * sy_ratio))
-            pww = int(round(x_end * sx_ratio)) - px
-            phh = int(round(y_end * sy_ratio)) - py
-        else:
-            px = int(round(x))
-            py = int(round(y))
-            pww = int(round(w))
-            phh = int(round(h))
+  @staticmethod
+  def _crop_pixbuf_normalized(pb, x, y, w, h, logical_w=None, logical_h=None):
+    if pb is None:
+      return None
+    pw, ph = pb.get_width(), pb.get_height()
+    if pw <= 0 or ph <= 0:
+      return None
 
-        cx = max(0, min(px, pw - 1))
-        cy = max(0, min(py, ph - 1))
-        cw = max(1, min(pww, pw - cx))
-        ch = max(1, min(phh, ph - cy))
-        try:
-            return pb.new_subpixbuf(cx, cy, cw, ch)
-        except Exception:
-            return pb
+    if logical_w and logical_h and logical_w > 0 and logical_h > 0:
+      sx_ratio = pw / float(logical_w)
+      sy_ratio = ph / float(logical_h)
+      x_end = x + w
+      y_end = y + h
+      px = int(round(x * sx_ratio))
+      py = int(round(y * sy_ratio))
+      pww = int(round(x_end * sx_ratio)) - px
+      phh = int(round(y_end * sy_ratio)) - py
+    else:
+      px = int(round(x))
+      py = int(round(y))
+      pww = int(round(w))
+      phh = int(round(h))
 
-    @staticmethod
-    def capture_fullscreen():
-        if is_wayland_session():
-            pb = ScreenshotEngine._wayland_capture()
-            if pb is not None:
-                print(f"✔ Aufnahme (Wayland Vollbild): {pb.get_width()}x{pb.get_height()}")
-                return pb
+    cx = max(0, min(px, pw - 1))
+    cy = max(0, min(py, ph - 1))
+    cw = max(1, min(pww, pw - cx))
+    ch = max(1, min(phh, ph - cy))
+    try:
+      return pb.new_subpixbuf(cx, cy, cw, ch)
+    except Exception:
+      return pb
 
-        if not ScreenshotEngine._has("import"):
-            print("✘ ImageMagick 'import' nicht gefunden")
-            return None
-        fd, tmp = tempfile.mkstemp(suffix=".png", prefix="gs_full_")
-        os.close(fd)
-        try:
-            t0 = time.time()
-            r = subprocess.run(["import", "-window", "root", tmp],
-                               capture_output=True, timeout=15,
-                               stdin=subprocess.DEVNULL)
-            t1 = time.time()
-            print(f"  import dauerte {t1 - t0:.2f}s")
-            if r.returncode != 0 or not os.path.exists(tmp):
-                print("✘ import fehlgeschlagen")
-                return None
-            pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
-            print(f"✔ Aufnahme (Vollbild): {pb.get_width()}x{pb.get_height()}")
-            return pb
-        finally:
-            try: os.unlink(tmp)
-            except: pass
+  @staticmethod
+  def capture_fullscreen():
+    if is_wayland_session():
+      pb = ScreenshotEngine._wayland_capture()
+      if pb is not None:
+        print(
+            f"✔ Aufnahme (Wayland Vollbild): {pb.get_width()}x{pb.get_height()}"
+        )
+        return pb
 
-    @staticmethod
-    def capture_area(x, y, w, h):
-        if w < 1 or h < 1:
-            return None
+    fd, tmp = tempfile.mkstemp(suffix=".png", prefix="gs_full_")
+    os.close(fd)
+    try:
+      t0 = time.time()
 
-        if is_wayland_session():
-            full_pb = ScreenshotEngine._wayland_capture()
-            cropped = ScreenshotEngine._crop_pixbuf(full_pb, x, y, w, h)
-            if cropped is not None:
-                print(f"✔ Aufnahme (Wayland Bereich): {cropped.get_width()}x{cropped.get_height()}")
-                return cropped
+      # 1. scrot zuerst (schnell unter X11)
+      if ScreenshotEngine._has("scrot"):
+        r = subprocess.run(
+            ["scrot", "-z", tmp],
+            capture_output=True,
+            timeout=3,
+            stdin=subprocess.DEVNULL,
+        )
+        t1 = time.time()
+        print(f"  scrot dauerte {t1 - t0:.2f}s")
+        if (
+            r.returncode == 0
+            and os.path.exists(tmp)
+            and os.path.getsize(tmp) > 0
+        ):
+          pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
+          print(
+              f"✔ Aufnahme (Vollbild, scrot):"
+              f" {pb.get_width()}x{pb.get_height()}"
+          )
+          return pb
 
-        if not ScreenshotEngine._has("import"):
-            print("✘ ImageMagick 'import' nicht gefunden")
-            return None
-        fd, tmp = tempfile.mkstemp(suffix=".png", prefix="gs_area_")
-        os.close(fd)
-        try:
-            cmd = ["import", "-window", "root",
-                   "-crop", f"{int(w)}x{int(h)}+{int(x)}+{int(y)}",
-                   "+repage", tmp]
-            t0 = time.time()
-            r = subprocess.run(cmd, capture_output=True, timeout=15,
-                               stdin=subprocess.DEVNULL)
-            t1 = time.time()
-            print(f"  import dauerte {t1 - t0:.2f}s")
-            if r.returncode != 0 or not os.path.exists(tmp):
-                print("✘ Bereichsaufnahme fehlgeschlagen")
-                return None
-            pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
-            print(f"✔ Aufnahme (Bereich): {pb.get_width()}x{pb.get_height()}")
-            return pb
-        finally:
-            try: os.unlink(tmp)
-            except: pass
+      # 2. maim als moderner Fallback
+      if ScreenshotEngine._has("maim"):
+        r = subprocess.run(
+            ["maim", tmp],
+            capture_output=True,
+            timeout=3,
+            stdin=subprocess.DEVNULL,
+        )
+        t1 = time.time()
+        print(f"  maim dauerte {t1 - t0:.2f}s")
+        if (
+            r.returncode == 0
+            and os.path.exists(tmp)
+            and os.path.getsize(tmp) > 0
+        ):
+          pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
+          print(
+              f"✔ Aufnahme (Vollbild, maim):"
+              f" {pb.get_width()}x{pb.get_height()}"
+          )
+          return pb
 
-    @staticmethod
-    def capture_active_window():
-        if is_wayland_session():
-            pb = ScreenshotEngine._gnome_shell_dbus_window_capture(
-                flash=False, include_cursor=False, include_frame=True
-            )
-            if pb is not None:
-                print(f"✔ Aufnahme (Wayland Fenster): {pb.get_width()}x{pb.get_height()}")
-                return pb
-
-            if ScreenshotEngine._has("gnome-screenshot"):
-                fd, tmp = tempfile.mkstemp(suffix=".png", prefix="gs_wayland_win_")
-                os.close(fd)
-                try:
-                    result = subprocess.run(
-                        ["gnome-screenshot", "-w", "-f", tmp],
-                        capture_output=True, text=True, timeout=15,
-                    )
-                    if (result.returncode == 0 and os.path.exists(tmp)
-                            and os.path.getsize(tmp) > 0):
-                        pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
-                        print(f"✔ Aufnahme (Wayland Fenster): {pb.get_width()}x{pb.get_height()}")
-                        return pb
-                    print(f"✘ gnome-screenshot Fensteraufnahme fehlgeschlagen: "
-                          f"{result.stderr.strip() or result.returncode}")
-                except Exception as e:
-                    print(f"✘ gnome-screenshot Fensteraufnahme fehlgeschlagen: {e}")
-                finally:
-                    if os.path.exists(tmp):
-                        os.unlink(tmp)
-
-            pb = ScreenshotEngine._xdg_portal_capture(interactive=True)
-            if pb is not None:
-                print(f"✔ Aufnahme (Wayland Screenshot-Portal): "
-                      f"{pb.get_width()}x{pb.get_height()}")
-                return pb
-
-            print("✘ Wayland-Fensteraufnahme fehlgeschlagen; "
-                  "Screenshot-Portal oder gnome-screenshot wird benötigt")
-            return None
-
-        # X11 wird nicht unterstützt
-        print("✘ Aktives Fenster Screenshot wird unter X11 nicht unterstützt. "
-              "Bitte benutzen Sie die Bereichsauswahl stattdessen.")
+      # 3. import als letzter Fallback (langsam)
+      if not ScreenshotEngine._has("import"):
+        print("✘ Weder 'scrot', 'maim' noch ImageMagick 'import' gefunden")
         return None
+      env = os.environ.copy()
+      env["MAGICK_THREAD_LIMIT"] = "1"
+      r = subprocess.run(
+          ["import", "-window", "root", tmp],
+          capture_output=True,
+          timeout=15,
+          stdin=subprocess.DEVNULL,
+          env=env,
+      )
+      t1 = time.time()
+      print(f"  import dauerte {t1 - t0:.2f}s")
+      if r.returncode != 0 or not os.path.exists(tmp):
+        print("✘ import fehlgeschlagen")
+        return None
+      pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
+      print(f"✔ Aufnahme (Vollbild, import): {pb.get_width()}x{pb.get_height()}")
+      return pb
+    except subprocess.TimeoutExpired:
+      print("✘ Vollbildaufnahme Zeitüberschreitung")
+      return None
+    finally:
+      try:
+        os.unlink(tmp)
+      except Exception:
+        pass
+
+  @staticmethod
+  def capture_area(x, y, w, h):
+    if w < 1 or h < 1:
+      return None
+
+    if is_wayland_session():
+      full_pb = ScreenshotEngine._wayland_capture()
+      cropped = ScreenshotEngine._crop_pixbuf(full_pb, x, y, w, h)
+      if cropped is not None:
+        print(
+            "✔ Aufnahme (Wayland Bereich):"
+            f" {cropped.get_width()}x{cropped.get_height()}"
+        )
+        return cropped
+
+    # X11: scrot zuerst (schnell), dann maim, dann import
+    fd, tmp = tempfile.mkstemp(suffix=".png", prefix="gs_area_")
+    os.close(fd)
+    try:
+      if ScreenshotEngine._has("scrot"):
+        cmd = ["scrot", "-z", "-a", f"{int(x)},{int(y)},{int(w)},{int(h)}", tmp]
+        t0 = time.time()
+        r = subprocess.run(
+            cmd, capture_output=True, timeout=5, stdin=subprocess.DEVNULL
+        )
+        t1 = time.time()
+        print(f"  scrot (Bereich) dauerte {t1 - t0:.2f}s")
+        if (
+            r.returncode == 0
+            and os.path.exists(tmp)
+            and os.path.getsize(tmp) > 0
+        ):
+          pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
+          print(f"✔ Aufnahme (Bereich, scrot): {pb.get_width()}x{pb.get_height()}")
+          return pb
+
+      if ScreenshotEngine._has("maim"):
+        cmd = [
+            "maim",
+            "-g", f"{int(w)}x{int(h)}+{int(x)}+{int(y)}",
+            tmp,
+        ]
+        t0 = time.time()
+        r = subprocess.run(
+            cmd, capture_output=True, timeout=5, stdin=subprocess.DEVNULL
+        )
+        t1 = time.time()
+        print(f"  maim (Bereich) dauerte {t1 - t0:.2f}s")
+        if (
+            r.returncode == 0
+            and os.path.exists(tmp)
+            and os.path.getsize(tmp) > 0
+        ):
+          pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
+          print(f"✔ Aufnahme (Bereich, maim): {pb.get_width()}x{pb.get_height()}")
+          return pb
+
+      if not ScreenshotEngine._has("import"):
+        print("✘ ImageMagick 'import' nicht gefunden")
+        return None
+      cmd = [
+          "import",
+          "-window",
+          "root",
+          "-crop",
+          f"{int(w)}x{int(h)}+{int(x)}+{int(y)}",
+          "+repage",
+          tmp,
+      ]
+      t0 = time.time()
+      r = subprocess.run(
+          cmd, capture_output=True, timeout=15, stdin=subprocess.DEVNULL
+      )
+      t1 = time.time()
+      print(f"  import dauerte {t1 - t0:.2f}s")
+      if r.returncode != 0 or not os.path.exists(tmp):
+        print("✘ Bereichsaufnahme fehlgeschlagen")
+        return None
+      pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
+      print(f"✔ Aufnahme (Bereich): {pb.get_width()}x{pb.get_height()}")
+      return pb
+    finally:
+      try:
+        os.unlink(tmp)
+      except Exception:
+        pass
+
 
 # ==============================================================================
 #  BEREICHSAUSWAHL-OVERLAY (X11-Blau, ~28 % Deckkraft)
 # ==============================================================================
 
+
 class AreaSelectorWindow(Gtk.Window):
-    def __init__(self, parent=None, bg_pixbuf=None, **kwargs):
-        super().__init__(**kwargs)
-        self.set_decorated(False)
-        self.set_resizable(False)
-        self.set_modal(True)
-        if parent is not None:
-            self.set_transient_for(parent)
 
-        self.add_css_class("gs-overlay-window")
+  def __init__(self, parent=None, bg_pixbuf=None, **kwargs):
+    super().__init__(**kwargs)
+    self.set_decorated(False)
+    self.set_resizable(False)
+    self.set_modal(True)
+    if parent is not None:
+      self.set_transient_for(parent)
 
-        self.start_x = self.start_y = 0.0
-        self.cur_x = self.cur_y = 0.0
-        self.selecting = False
-        self.result_rect = None
-        self.finished = False
-        self.on_finish = None
+    self.add_css_class("gs-overlay-window")
 
-        self.bg_surface = None
-        if bg_pixbuf is not None:
-            w = bg_pixbuf.get_width()
-            h = bg_pixbuf.get_height()
-            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
-            cr = cairo.Context(surf)
-            Gdk.cairo_set_source_pixbuf(cr, bg_pixbuf, 0, 0)
-            cr.paint()
-            self.bg_surface = surf
+    self.start_x = self.start_y = 0.0
+    self.cur_x = self.cur_y = 0.0
+    self.selecting = False
+    self.result_rect = None
+    self.finished = False
+    self.on_finish = None
 
-        display = Gdk.Display.get_default()
-        if display:
-            monitors = display.get_monitors()
-            if monitors.get_n_items() > 0:
-                geo = monitors.get_item(0).get_geometry()
-                self.set_default_size(geo.width, geo.height)
+    self.bg_surface = None
+    if bg_pixbuf is not None:
+      w = bg_pixbuf.get_width()
+      h = bg_pixbuf.get_height()
+      surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+      cr = cairo.Context(surf)
+      Gdk.cairo_set_source_pixbuf(cr, bg_pixbuf, 0, 0)
+      cr.paint()
+      self.bg_surface = surf
 
-        self.area = Gtk.DrawingArea()
-        self.area.set_draw_func(self._on_draw, None)
-        self.area.set_hexpand(True)
-        self.area.set_vexpand(True)
-        self.area.add_css_class("gs-overlay-area")
+    display = Gdk.Display.get_default()
+    if display:
+      monitors = display.get_monitors()
+      if monitors.get_n_items() > 0:
+        geo = monitors.get_item(0).get_geometry()
+        self.set_default_size(geo.width, geo.height)
 
-        click = Gtk.GestureClick()
-        click.set_button(1)
-        click.connect("pressed", self._on_press)
-        click.connect("released", self._on_release)
-        self.area.add_controller(click)
+    self.area = Gtk.DrawingArea()
+    self.area.set_draw_func(self._on_draw, None)
+    self.area.set_hexpand(True)
+    self.area.set_vexpand(True)
+    self.area.add_css_class("gs-overlay-area")
 
-        motion = Gtk.EventControllerMotion()
-        motion.connect("motion", self._on_motion)
-        self.area.add_controller(motion)
+    click = Gtk.GestureClick()
+    click.set_button(1)
+    click.connect("pressed", self._on_press)
+    click.connect("released", self._on_release)
+    self.area.add_controller(click)
 
-        key = Gtk.EventControllerKey()
-        key.connect("key-pressed", self._on_key)
-        self.add_controller(key)
+    motion = Gtk.EventControllerMotion()
+    motion.connect("motion", self._on_motion)
+    self.area.add_controller(motion)
 
-        self.set_child(self.area)
+    key = Gtk.EventControllerKey()
+    key.connect("key-pressed", self._on_key)
+    self.add_controller(key)
 
-        _apply_css(
-            """
+    self.set_child(self.area)
+
+    _apply_css(
+        """
             window.gs-overlay-window,
             window.gs-overlay-window.background,
             .gs-overlay-window,
@@ -796,166 +848,170 @@ class AreaSelectorWindow(Gtk.Window):
                 box-shadow: none;
             }
             """,
-            Gtk.STYLE_PROVIDER_PRIORITY_USER,
-        )
+        Gtk.STYLE_PROVIDER_PRIORITY_USER,
+    )
 
-        self.connect("map", self._on_map)
+    self.connect("map", self._on_map)
 
-    def _on_map(self, _w):
-        self.fullscreen()
-        GLib.idle_add(lambda: (self.area.grab_focus(), False)[1])
-        return False
+  def _on_map(self, _w):
+    self.fullscreen()
+    GLib.idle_add(lambda: (self.area.grab_focus(), False)[1])
+    return False
 
-    def _on_draw(self, area, cr, width, height, data):
-        r, g, b = X11_BLUE_RGB
+  def _on_draw(self, area, cr, width, height, data):
+    r, g, b = X11_BLUE_RGB
 
-        if self.bg_surface is not None:
-            sw = self.bg_surface.get_width()
-            sh = self.bg_surface.get_height()
-            sx = width / sw if sw > 0 else 1.0
-            sy = height / sh if sh > 0 else 1.0
-            cr.save()
-            cr.scale(sx, sy)
-            cr.set_source_surface(self.bg_surface, 0, 0)
-            cr.paint()
-            cr.restore()
-        else:
-            cr.save()
-            cr.set_operator(cairo.OPERATOR_CLEAR)
-            cr.paint()
-            cr.restore()
+    if self.bg_surface is not None:
+      sw = self.bg_surface.get_width()
+      sh = self.bg_surface.get_height()
+      sx = width / sw if sw > 0 else 1.0
+      sy = height / sh if sh > 0 else 1.0
+      cr.save()
+      cr.scale(sx, sy)
+      cr.set_source_surface(self.bg_surface, 0, 0)
+      cr.paint()
+      cr.restore()
+    else:
+      cr.save()
+      cr.set_operator(cairo.OPERATOR_CLEAR)
+      cr.paint()
+      cr.restore()
 
-        cr.new_path()
-        cr.set_operator(cairo.OPERATOR_OVER)
-        cr.set_source_rgba(r, g, b, OVERLAY_ALPHA)
-        cr.rectangle(0, 0, width, height)
-        cr.fill()
+    cr.new_path()
+    cr.set_operator(cairo.OPERATOR_OVER)
+    cr.set_source_rgba(r, g, b, OVERLAY_ALPHA)
+    cr.rectangle(0, 0, width, height)
+    cr.fill()
 
-        if self.selecting or self.result_rect:
-            if self.selecting:
-                x1, y1 = self.start_x, self.start_y
-                x2, y2 = self.cur_x, self.cur_y
-            else:
-                x1, y1, w0, h0 = self.result_rect
-                x2, y2 = x1 + w0, y1 + h0
+    if self.selecting or self.result_rect:
+      if self.selecting:
+        x1, y1 = self.start_x, self.start_y
+        x2, y2 = self.cur_x, self.cur_y
+      else:
+        x1, y1, w0, h0 = self.result_rect
+        x2, y2 = x1 + w0, y1 + h0
 
-            x = min(x1, x2)
-            y = min(y1, y2)
-            w = abs(x2 - x1)
-            h = abs(y2 - y1)
+      x = min(x1, x2)
+      y = min(y1, y2)
+      w = abs(x2 - x1)
+      h = abs(y2 - y1)
 
-            if self.bg_surface is not None:
-                sw = self.bg_surface.get_width()
-                sh = self.bg_surface.get_height()
-                sx = width / sw if sw > 0 else 1.0
-                sy = height / sh if sh > 0 else 1.0
-                cr.save()
-                cr.rectangle(x, y, w, h)
-                cr.clip()
-                cr.scale(sx, sy)
-                cr.set_source_surface(self.bg_surface, 0, 0)
-                cr.paint()
-                cr.restore()
+      if self.bg_surface is not None:
+        sw = self.bg_surface.get_width()
+        sh = self.bg_surface.get_height()
+        sx = width / sw if sw > 0 else 1.0
+        sy = height / sh if sh > 0 else 1.0
+        cr.save()
+        cr.rectangle(x, y, w, h)
+        cr.clip()
+        cr.scale(sx, sy)
+        cr.set_source_surface(self.bg_surface, 0, 0)
+        cr.paint()
+        cr.restore()
 
-            cr.new_path()
-            cr.set_source_rgba(r, g, b, 0.10)
-            cr.rectangle(x, y, w, h)
-            cr.fill()
+      cr.new_path()
+      cr.set_source_rgba(r, g, b, 0.10)
+      cr.rectangle(x, y, w, h)
+      cr.fill()
 
-            cr.new_path()
-            cr.set_source_rgba(0.12, 0.68, 0.96, 0.95)
-            cr.set_line_width(2)
-            cr.rectangle(x, y, w, h)
-            cr.stroke()
+      cr.new_path()
+      cr.set_source_rgba(0.12, 0.68, 0.96, 0.95)
+      cr.set_line_width(2)
+      cr.rectangle(x, y, w, h)
+      cr.stroke()
 
-            cr.new_path()
-            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL,
-                                cairo.FONT_WEIGHT_BOLD)
-            cr.set_font_size(14)
-            text = f"{int(round(w))} × {int(round(h))}"
-            ext = cr.text_extents(text)
-            tx = x + 10
-            ty = y + 25 if y + 35 < height else y - 10
-            cr.set_source_rgba(0, 0, 0, 0.75)
-            cr.rectangle(tx - 5, ty - ext.height - 5,
-                         ext.width + 10, ext.height + 10)
-            cr.fill()
-            cr.set_source_rgba(1, 1, 1, 1)
-            cr.move_to(tx, ty)
-            cr.show_text(text)
+      cr.new_path()
+      cr.select_font_face(
+          "Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD
+      )
+      cr.set_font_size(14)
+      text = f"{int(round(w))} × {int(round(h))}"
+      ext = cr.text_extents(text)
+      tx = x + 10
+      ty = y + 25 if y + 35 < height else y - 10
+      cr.set_source_rgba(0, 0, 0, 0.75)
+      cr.rectangle(
+          tx - 5, ty - ext.height - 5, ext.width + 10, ext.height + 10
+      )
+      cr.fill()
+      cr.set_source_rgba(1, 1, 1, 1)
+      cr.move_to(tx, ty)
+      cr.show_text(text)
 
-        cr.new_path()
-        hint = ("Bereich mit der Maus aufziehen – "
-                "Auswahl wird beim Loslassen übernommen   •   ESC = abbrechen")
-        cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL,
-                            cairo.FONT_WEIGHT_BOLD)
-        cr.set_font_size(13)
-        ext = cr.text_extents(hint)
-        bx = (width - ext.width) / 2 - 15
-        by = height - 60
-        bw = ext.width + 30
-        bh = ext.height + 20
-        cr.set_source_rgba(0, 0, 0, 0.85)
-        cr.rectangle(bx, by, bw, bh)
-        cr.fill()
-        cr.set_source_rgba(0.12, 0.68, 0.96, 0.95)
-        cr.set_line_width(2)
-        cr.rectangle(bx, by, bw, bh)
-        cr.stroke()
-        cr.set_source_rgba(1, 1, 1, 1)
-        cr.move_to(bx + 15, by + bh / 2 + ext.height / 2 - 2)
-        cr.show_text(hint)
+    cr.new_path()
+    hint = (
+        "Bereich mit der Maus aufziehen – "
+        "Auswahl wird beim Loslassen übernommen   •   ESC = abbrechen"
+    )
+    cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    cr.set_font_size(13)
+    ext = cr.text_extents(hint)
+    bx = (width - ext.width) / 2 - 15
+    by = height - 60
+    bw = ext.width + 30
+    bh = ext.height + 20
+    cr.set_source_rgba(0, 0, 0, 0.85)
+    cr.rectangle(bx, by, bw, bh)
+    cr.fill()
+    cr.set_source_rgba(0.12, 0.68, 0.96, 0.95)
+    cr.set_line_width(2)
+    cr.rectangle(bx, by, bw, bh)
+    cr.stroke()
+    cr.set_source_rgba(1, 1, 1, 1)
+    cr.move_to(bx + 15, by + bh / 2 + ext.height / 2 - 2)
+    cr.show_text(hint)
 
-        cr.new_path()
+    cr.new_path()
 
-    def _on_press(self, gesture, n_press, x, y):
-        self.start_x = x
-        self.start_y = y
-        self.cur_x = x
-        self.cur_y = y
-        self.selecting = True
-        self.result_rect = None
-        self.area.queue_draw()
+  def _on_press(self, gesture, n_press, x, y):
+    self.start_x = x
+    self.start_y = y
+    self.cur_x = x
+    self.cur_y = y
+    self.selecting = True
+    self.result_rect = None
+    self.area.queue_draw()
 
-    def _on_motion(self, ctrl, x, y):
-        if self.selecting:
-            self.cur_x = x
-            self.cur_y = y
-            self.area.queue_draw()
+  def _on_motion(self, ctrl, x, y):
+    if self.selecting:
+      self.cur_x = x
+      self.cur_y = y
+      self.area.queue_draw()
 
-    def _on_release(self, gesture, n_press, x, y):
-        if not self.selecting:
-            return
-        self.selecting = False
-        x1 = min(self.start_x, x)
-        y1 = min(self.start_y, y)
-        w = abs(x - self.start_x)
-        h = abs(y - self.start_y)
-        if w >= 1.0 and h >= 1.0:
-            self.result_rect = (float(x1), float(y1), float(w), float(h))
-            self.area.queue_draw()
-            GLib.timeout_add(120, self._finish_now)
-        else:
-            self.area.queue_draw()
+  def _on_release(self, gesture, n_press, x, y):
+    if not self.selecting:
+      return
+    self.selecting = False
+    x1 = min(self.start_x, x)
+    y1 = min(self.start_y, y)
+    w = abs(x - self.start_x)
+    h = abs(y - self.start_y)
+    if w >= 1.0 and h >= 1.0:
+      self.result_rect = (float(x1), float(y1), float(w), float(h))
+      self.area.queue_draw()
+      GLib.timeout_add(120, self._finish_now)
+    else:
+      self.area.queue_draw()
 
-    def _finish_now(self):
-        if not self.finished:
-            self.finished = True
-            self._finish()
-        return False
+  def _finish_now(self):
+    if not self.finished:
+      self.finished = True
+      self._finish()
+    return False
 
-    def _on_key(self, ctrl, keyval, keycode, state):
-        keyname = Gdk.keyval_name(keyval)
-        if keyname == "Escape":
-            self.result_rect = None
-            self.finished = True
-            self._finish()
-            return True
-        return False
+  def _on_key(self, ctrl, keyval, keycode, state):
+    keyname = Gdk.keyval_name(keyval)
+    if keyname == "Escape":
+      self.result_rect = None
+      self.finished = True
+      self._finish()
+      return True
+    return False
 
-    def _finish(self):
-        if self.on_finish:
-            self.on_finish(self.result_rect)
+  def _finish(self):
+    if self.on_finish:
+      self.on_finish(self.result_rect)
+
 
 # ==============================================================================
 #  TEXT-EINGABE-DIALOG
@@ -2107,499 +2163,475 @@ class EditorWindow(Adw.ApplicationWindow):
 #  COUNTDOWN-OVERLAY (Timer für Screenshots)
 # ==============================================================================
 
+
 class CountdownOverlay(Gtk.Window):
-    def __init__(self, seconds, parent=None, **kwargs):
-        super().__init__(**kwargs)
-        self.set_decorated(False)
-        self.set_resizable(False)
-        self.set_modal(True)
-        if parent is not None:
-            self.set_transient_for(parent)
-        self.set_default_size(180, 180)
 
-        self.remaining = seconds
-        self.area = Gtk.DrawingArea()
-        self.area.set_draw_func(self._draw, None)
-        self.area.set_hexpand(True); self.area.set_vexpand(True)
-        self.set_child(self.area)
+  def __init__(self, seconds, parent=None, **kwargs):
+    super().__init__(**kwargs)
+    self.set_decorated(False)
+    self.set_resizable(False)
+    self.set_modal(True)
+    if parent is not None:
+      self.set_transient_for(parent)
+    self.set_default_size(180, 180)
 
-    def _draw(self, area, cr, w, h, data):
-        r, g, b = X11_BLUE_RGB
-        cr.new_path()
-        cx, cy = w / 2, h / 2
-        radius = min(w, h) / 2 - 8
-        cr.set_source_rgba(0, 0, 0, 0.75)
-        cr.arc(cx, cy, radius, 0, 2 * math.pi); cr.fill()
-        cr.set_source_rgba(r, g, b, 1.0)
-        cr.set_line_width(5)
-        cr.arc(cx, cy, radius, 0, 2 * math.pi); cr.stroke()
-        cr.set_source_rgba(1, 1, 1, 1)
-        cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL,
-                            cairo.FONT_WEIGHT_BOLD)
-        cr.set_font_size(80)
-        text = str(self.remaining)
-        ext = cr.text_extents(text)
-        cr.move_to(cx - ext.width / 2 - ext.x_bearing,
-                   cy - ext.height / 2 - ext.y_bearing)
-        cr.show_text(text)
+    self.remaining = seconds
+    self.area = Gtk.DrawingArea()
+    self.area.set_draw_func(self._draw, None)
+    self.area.set_hexpand(True)
+    self.area.set_vexpand(True)
+    self.set_child(self.area)
 
-    def set_remaining(self, secs):
-        self.remaining = secs
-        self.area.queue_draw()
+  def _draw(self, area, cr, w, h, data):
+    r, g, b = X11_BLUE_RGB
+    cr.new_path()
+    cx, cy = w / 2, h / 2
+    radius = min(w, h) / 2 - 8
+    cr.set_source_rgba(0, 0, 0, 0.75)
+    cr.arc(cx, cy, radius, 0, 2 * math.pi)
+    cr.fill()
+    cr.set_source_rgba(r, g, b, 1.0)
+    cr.set_line_width(5)
+    cr.arc(cx, cy, radius, 0, 2 * math.pi)
+    cr.stroke()
+    cr.set_source_rgba(1, 1, 1, 1)
+    cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    cr.set_font_size(80)
+    text = str(self.remaining)
+    ext = cr.text_extents(text)
+    cr.move_to(
+        cx - ext.width / 2 - ext.x_bearing, cy - ext.height / 2 - ext.y_bearing
+    )
+    cr.show_text(text)
+
+  def set_remaining(self, secs):
+    self.remaining = secs
+    self.area.queue_draw()
+
 
 # ==============================================================================
 #  START-FENSTER (Auswahl des Modus)
 # ==============================================================================
 
+
 class StartWindow(Adw.ApplicationWindow):
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.set_title("GuideOS Bildschirmfoto-Editor")
-        _attach_window_state_persistence(self, "start")
-        self.connect("close-request", self._on_window_close_request)
 
-        icon_path = load_program_icon()
-        if icon_path:
-            try:
-                self.set_icon_name(icon_path)
-            except Exception:
-                pass
+  def __init__(self, **kwargs):
+    super().__init__(**kwargs)
+    self.set_title("GuideOS Bildschirmfoto-Editor")
+    _attach_window_state_persistence(self, "start")
+    self.connect("close-request", self._on_window_close_request)
 
-        self.timer_delay = load_timer_setting()
-        self._countdown_overlay = None
-        self._countdown_source_id = None
-        self._active_editor = None
+    icon_path = load_program_icon()
+    if icon_path:
+      try:
+        self.set_icon_name(icon_path)
+      except Exception:
+        pass
 
-        header = Adw.HeaderBar()
+    self.timer_delay = load_timer_setting()
+    self._countdown_overlay = None
+    self._countdown_source_id = None
+    self._active_editor = None
 
-        menu = Gio.Menu()
-        menu.append("Ordner festlegen…", "win.set-folder")
-        menu.append("Info", "win.info")
-        menu_btn = Gtk.MenuButton()
-        menu_btn.set_icon_name("open-menu-symbolic")
-        menu_btn.set_menu_model(menu)
-        header.pack_end(menu_btn)
+    header = Adw.HeaderBar()
 
-        act_folder = Gio.SimpleAction.new("set-folder", None)
-        act_folder.connect("activate",
-                           lambda a, p: self.on_set_folder_clicked(None))
-        self.add_action(act_folder)
+    menu = Gio.Menu()
+    menu.append("Ordner festlegen…", "win.set-folder")
+    menu.append("Info", "win.info")
+    menu_btn = Gtk.MenuButton()
+    menu_btn.set_icon_name("open-menu-symbolic")
+    menu_btn.set_menu_model(menu)
+    header.pack_end(menu_btn)
 
-        act_info = Gio.SimpleAction.new("info", None)
-        act_info.connect("activate", lambda a, p: self.on_info())
-        self.add_action(act_info)
+    act_folder = Gio.SimpleAction.new("set-folder", None)
+    act_folder.connect(
+        "activate", lambda a, p: self.on_set_folder_clicked(None)
+    )
+    self.add_action(act_folder)
 
-        title = Gtk.Label()
-        title.set_markup("<b>Was möchtest du aufnehmen?</b>")
-        title.set_halign(Gtk.Align.CENTER)
-        title.set_justify(Gtk.Justification.CENTER)
-        title.set_margin_top(12); title.set_margin_bottom(12)
+    act_info = Gio.SimpleAction.new("info", None)
+    act_info.connect("activate", lambda a, p: self.on_info())
+    self.add_action(act_info)
 
-        def _make_mode_button(icon_name, heading_text, sub_text, suggested=False):
-            btn = Gtk.Button()
-            if suggested:
-                btn.add_css_class("suggested-action")
-            btn.add_css_class("pill")
-            btn.set_size_request(340, 56)
-            btn.set_halign(Gtk.Align.CENTER)
+    title = Gtk.Label()
+    title.set_markup("<b>Was möchtest du aufnehmen?</b>")
+    title.set_halign(Gtk.Align.CENTER)
+    title.set_justify(Gtk.Justification.CENTER)
+    title.set_margin_top(12)
+    title.set_margin_bottom(12)
 
-            hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            hb.set_halign(Gtk.Align.CENTER)
-            hb.set_valign(Gtk.Align.CENTER)
-            hb.set_margin_start(16); hb.set_margin_end(16)
+    def _make_mode_button(icon_name, heading_text, sub_text, suggested=False):
+      btn = Gtk.Button()
+      if suggested:
+        btn.add_css_class("suggested-action")
+      btn.add_css_class("pill")
+      btn.set_size_request(340, 56)
+      btn.set_halign(Gtk.Align.CENTER)
 
-            img = Gtk.Image.new_from_icon_name(icon_name)
-            img.set_pixel_size(28)
+      hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+      hb.set_halign(Gtk.Align.CENTER)
+      hb.set_valign(Gtk.Align.CENTER)
+      hb.set_margin_start(16)
+      hb.set_margin_end(16)
 
-            lbl = Gtk.Label()
-            lbl.set_markup(f"<b>{heading_text}</b>\n<small>{sub_text}</small>")
-            lbl.set_halign(Gtk.Align.START)
+      img = Gtk.Image.new_from_icon_name(icon_name)
+      img.set_pixel_size(28)
 
-            hb.append(img)
-            hb.append(lbl)
-            btn.set_child(hb)
-            return btn
+      lbl = Gtk.Label()
+      lbl.set_markup(f"<b>{heading_text}</b>\n<small>{sub_text}</small>")
+      lbl.set_halign(Gtk.Align.START)
 
-        btn_area = _make_mode_button(
-            "view-fullscreen-symbolic",
-            "Bereich auswählen",
-            "Mit der Maus aufziehen",
-            suggested=True,
-        )
-        btn_area.connect("clicked", self.on_area_clicked)
+      hb.append(img)
+      hb.append(lbl)
+      btn.set_child(hb)
+      return btn
 
-        btn_full = _make_mode_button(
-            "video-display-symbolic",
-            "Ganzer Bildschirm",
-            "Alle Monitore zusammen",
-            suggested=False,
-        )
-        btn_full.connect("clicked", self.on_fullscreen_clicked)
+    btn_area = _make_mode_button(
+        "view-fullscreen-symbolic",
+        "Bereich auswählen",
+        "Mit der Maus aufziehen",
+        suggested=True,
+    )
+    btn_area.connect("clicked", self.on_area_clicked)
 
-        btn_win = None
-        if is_wayland_session():
-            btn_win = _make_mode_button(
-                "window-symbolic",
-                "Aktives Fenster",
-                "Das gerade fokussierte Fenster",
-                suggested=False,
-            )
-            btn_win.connect("clicked", self.on_window_clicked)
-            self.btn_win = btn_win
+    btn_full = _make_mode_button(
+        "video-display-symbolic",
+        "Ganzer Bildschirm",
+        "Alle Monitore zusammen",
+        suggested=False,
+    )
+    btn_full.connect("clicked", self.on_fullscreen_clicked)
 
-        timer_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        timer_box.set_halign(Gtk.Align.CENTER)
-        timer_box.set_margin_top(8)
-        timer_icon = Gtk.Image.new_from_icon_name("alarm-symbolic")
-        timer_box.append(timer_icon)
-        timer_label = Gtk.Label()
-        timer_label.set_markup("<b>Timer:</b>")
-        timer_label.set_halign(Gtk.Align.CENTER)
-        timer_box.append(timer_label)
+    timer_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    timer_box.set_halign(Gtk.Align.CENTER)
+    timer_box.set_margin_top(8)
+    timer_icon = Gtk.Image.new_from_icon_name("alarm-symbolic")
+    timer_box.append(timer_icon)
+    timer_label = Gtk.Label()
+    timer_label.set_markup("<b>Timer:</b>")
+    timer_label.set_halign(Gtk.Align.CENTER)
+    timer_box.append(timer_label)
 
-        self.timer_combo = Gtk.DropDown.new_from_strings(
-            ["Sofort", "3 Sekunden", "5 Sekunden", "10 Sekunden"])
-        timer_map = {0: 0, 3: 1, 5: 2, 10: 3}
-        self.timer_combo.set_selected(timer_map.get(self.timer_delay, 0))
-        self.timer_combo.connect("notify::selected", self.on_timer_changed)
-        timer_box.append(self.timer_combo)
+    self.timer_combo = Gtk.DropDown.new_from_strings(
+        ["Sofort", "3 Sekunden", "5 Sekunden", "10 Sekunden"]
+    )
+    timer_map = {0: 0, 3: 1, 5: 2, 10: 3}
+    self.timer_combo.set_selected(timer_map.get(self.timer_delay, 0))
+    self.timer_combo.connect("notify::selected", self.on_timer_changed)
+    timer_box.append(self.timer_combo)
 
-        info = Gtk.Label()
-        info.set_markup(
-            "<small>Bereich per Maus aufziehen – wird beim Loslassen "
-            "übernommen.\nIm Editor: Strg + Mausrad zum Zoomen.</small>")
-        info.add_css_class("dim-label")
-        info.set_halign(Gtk.Align.CENTER)
-        info.set_justify(Gtk.Justification.CENTER)
-        info.set_margin_top(4)
+    info = Gtk.Label()
+    info.set_markup(
+        "<small>Bereich per Maus aufziehen – wird beim Loslassen "
+        "übernommen.\nIm Editor: Strg + Mausrad zum Zoomen.</small>"
+    )
+    info.add_css_class("dim-label")
+    info.set_halign(Gtk.Align.CENTER)
+    info.set_justify(Gtk.Justification.CENTER)
+    info.set_margin_top(4)
 
-        current_folder = load_save_folder() or "—"
-        self.folder_label = Gtk.Label()
+    current_folder = load_save_folder() or "—"
+    self.folder_label = Gtk.Label()
+    self.folder_label.set_markup(
+        "<small>Screenshots werden gespeichert in: "
+        f"<tt>{current_folder}</tt></small>"
+    )
+    self.folder_label.add_css_class("dim-label")
+    self.folder_label.set_selectable(True)
+    self.folder_label.set_halign(Gtk.Align.CENTER)
+    self.folder_label.set_justify(Gtk.Justification.CENTER)
+    self.folder_label.set_wrap(True)
+    self.folder_label.set_margin_top(12)
+
+    quit_btn = Gtk.Button.new_with_label("Beenden")
+    quit_btn.add_css_class("destructive-quit-btn")
+    quit_btn.add_css_class("pill")
+    quit_btn.set_size_request(160, 42)
+    quit_btn.set_halign(Gtk.Align.CENTER)
+    quit_btn.set_margin_top(16)
+    quit_btn.connect("clicked", self.on_quit_clicked)
+
+    main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    main_box.set_halign(Gtk.Align.CENTER)
+    main_box.set_valign(Gtk.Align.CENTER)
+    main_box.set_vexpand(True)
+    main_box.set_margin_top(12)
+    main_box.set_margin_bottom(24)
+    main_box.set_margin_start(20)
+    main_box.set_margin_end(20)
+    main_box.append(title)
+    main_box.append(btn_area)
+    main_box.append(btn_full)
+    main_box.append(timer_box)
+    main_box.append(info)
+    main_box.append(self.folder_label)
+    main_box.append(quit_btn)
+
+    vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    vbox.append(header)
+    vbox.append(main_box)
+    self.set_content(vbox)
+
+  def _on_window_close_request(self, _win):
+    app = self.get_application()
+    if app:
+      app.quit()
+    return False
+
+  def on_quit_clicked(self, btn):
+    app = self.get_application()
+    if app:
+      app.quit()
+
+  def on_set_folder_clicked(self, btn):
+    dialog = Gtk.FileDialog()
+    dialog.set_title("Standard-Ordner für Screenshots festlegen")
+    current = load_save_folder()
+    if current and os.path.isdir(current):
+      try:
+        dialog.set_initial_folder(Gio.File.new_for_path(current))
+      except Exception:
+        pass
+
+    def on_folder(d, result):
+      try:
+        folder = d.select_folder_finish(result)
+      except GLib.Error as e:
+        print(f"Auswahl abgebrochen: {e.message}")
+        return
+      path = folder.get_path()
+      if path and os.path.isdir(path):
+        save_save_folder(path)
         self.folder_label.set_markup(
-            f"<small>Screenshots werden gespeichert in: "
-            f"<tt>{current_folder}</tt></small>")
-        self.folder_label.add_css_class("dim-label")
-        self.folder_label.set_selectable(True)
-        self.folder_label.set_halign(Gtk.Align.CENTER)
-        self.folder_label.set_justify(Gtk.Justification.CENTER)
-        self.folder_label.set_wrap(True)
-        self.folder_label.set_margin_top(12)
+            "<small>Screenshots werden gespeichert in: "
+            f"<tt>{path}</tt></small>"
+        )
+        print(f"✔ Standard-Speicherordner: {path}")
 
-        quit_btn = Gtk.Button.new_with_label("Beenden")
-        quit_btn.add_css_class("destructive-quit-btn")
-        quit_btn.add_css_class("pill")
-        quit_btn.set_size_request(160, 42)
-        quit_btn.set_halign(Gtk.Align.CENTER)
-        quit_btn.set_margin_top(16)
-        quit_btn.connect("clicked", self.on_quit_clicked)
+    dialog.select_folder(self, None, on_folder)
 
-        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        main_box.set_halign(Gtk.Align.CENTER)
-        main_box.set_valign(Gtk.Align.CENTER)
-        main_box.set_vexpand(True)
-        main_box.set_margin_top(12); main_box.set_margin_bottom(24)
-        main_box.set_margin_start(20); main_box.set_margin_end(20)
-        main_box.append(title)
-        main_box.append(btn_area)
-        main_box.append(btn_full)
-        if btn_win is not None:
-            main_box.append(btn_win)
-        main_box.append(timer_box)
-        main_box.append(info)
-        main_box.append(self.folder_label)
-        main_box.append(quit_btn)
+  def on_info(self):
+    dlg = Adw.MessageDialog(
+        transient_for=self,
+        modal=True,
+        heading="GuideOS Bildschirmfoto-Editor",
+        body=(
+            "Bereich auswählen:\n"
+            "• Mit der Maus einen Bereich aufziehen\n"
+            "• Auswahl wird beim Loslassen direkt übernommen\n"
+            "• ESC bricht ab\n\n"
+            "Ganzer Bildschirm:\n"
+            "• Nimmt alle Monitore zusammen auf\n\n"
+            "Timer:\n"
+            "• 0 / 3 / 5 / 10 Sekunden Verzögerung"
+        ),
+    )
+    dlg.add_response("close", "Schließen")
+    dlg.set_default_response("close")
+    dlg.set_close_response("close")
+    dlg.present()
 
-        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        vbox.append(header)
-        vbox.append(main_box)
-        self.set_content(vbox)
+  def on_timer_changed(self, dropdown, _pspec):
+    idx = dropdown.get_selected()
+    delay = [0, 3, 5, 10][idx] if 0 <= idx < 4 else 0
+    self.timer_delay = delay
+    save_timer_setting(delay)
 
-    def _on_window_close_request(self, _win):
-        app = self.get_application()
-        if app:
-            app.quit()
+  def _reset_timer(self):
+    self.timer_delay = 0
+    if self.timer_combo.get_selected() != 0:
+      self.timer_combo.set_selected(0)
+    save_timer_setting(0)
+
+  def _start_countdown(self, callback):
+    if self.timer_delay <= 0:
+      GLib.idle_add(callback)
+      return
+    self._countdown_overlay = CountdownOverlay(self.timer_delay, parent=self)
+    self._countdown_overlay.present()
+
+    remaining = self.timer_delay
+
+    def _tick():
+      nonlocal remaining
+      remaining -= 1
+      if remaining > 0:
+        if self._countdown_overlay:
+          self._countdown_overlay.set_remaining(remaining)
+        return True
+      else:
+        if self._countdown_overlay:
+          self._countdown_overlay.close()
+          self._countdown_overlay = None
+        GLib.timeout_add(150, lambda: (callback(), False)[1])
         return False
 
-    def on_quit_clicked(self, btn):
-        app = self.get_application()
-        if app:
-            app.quit()
+    self._countdown_source_id = GLib.timeout_add(1000, _tick)
 
-    def on_set_folder_clicked(self, btn):
-        dialog = Gtk.FileDialog()
-        dialog.set_title("Standard-Ordner für Screenshots festlegen")
-        current = load_save_folder()
-        if current and os.path.isdir(current):
-            try:
-                dialog.set_initial_folder(Gio.File.new_for_path(current))
-            except Exception:
-                pass
+  def return_from_editor(self):
+    self._active_editor = None
 
-        def on_folder(d, result):
-            try:
-                folder = d.select_folder_finish(result)
-            except GLib.Error as e:
-                print(f"Auswahl abgebrochen: {e.message}")
-                return
-            path = folder.get_path()
-            if path and os.path.isdir(path):
-                save_save_folder(path)
-                self.folder_label.set_markup(
-                    f"<small>Screenshots werden gespeichert in: "
-                    f"<tt>{path}</tt></small>")
-                print(f"✔ Standard-Speicherordner: {path}")
+    try:
+      self.set_visible(True)
+      self.present()
+      self.grab_focus()
+    except Exception as e:
+      print(f"⚠ return_from_editor: {e}")
 
-        dialog.select_folder(self, None, on_folder)
+  def _open_editor(self, pixbuf):
+    if pixbuf is None:
+      print("✘ Aufnahme fehlgeschlagen")
+      self.set_visible(True)
+      self.present()
+      return
 
-    def on_info(self):
-        dlg = Adw.MessageDialog(
-            transient_for=self, modal=True,
-            heading="GuideOS Bildschirmfoto-Editor",
-            body=(
-                "Bereich auswählen:\n"
-                "• Mit der Maus einen Bereich aufziehen\n"
-                "• Auswahl wird beim Loslassen direkt übernommen\n"
-                "• ESC bricht ab\n\n"
-                "Ganzer Bildschirm:\n"
-                "• Nimmt alle Monitore zusammen auf\n\n"
-                "Aktives Fenster:\n"
-                "• Erfasst das nach dem Ausblenden fokussierte Fenster "
-                "(inkl. Dekoration; unter Wayland mit GNOME Shell oder "
-                "gnome-screenshot)\n\n"
-                "Timer:\n"
-                "• 0 / 3 / 5 / 10 Sekunden Verzögerung"))
-        dlg.add_response("close", "Schließen")
-        dlg.set_default_response("close")
-        dlg.set_close_response("close")
-        dlg.present()
+    self._reset_timer()
 
-    def on_timer_changed(self, dropdown, _pspec):
-        idx = dropdown.get_selected()
-        delay = [0, 3, 5, 10][idx] if 0 <= idx < 4 else 0
-        self.timer_delay = delay
-        save_timer_setting(delay)
+    try:
+      editor = EditorWindow(
+          image_pixbuf=pixbuf,
+          application=self.get_application(),
+          on_back=self.return_from_editor,
+      )
+    except Exception as e:
+      print(f"✘ Editor konnte nicht geöffnet werden: {e}")
+      self.set_visible(True)
+      self.present()
+      return
 
-    def _reset_timer(self):
-        self.timer_delay = 0
-        if self.timer_combo.get_selected() != 0:
-            self.timer_combo.set_selected(0)
-        save_timer_setting(0)
+    self._active_editor = editor
 
-    def _start_countdown(self, callback):
-        if self.timer_delay <= 0:
-            GLib.idle_add(callback)
-            return
-        self._countdown_overlay = CountdownOverlay(self.timer_delay,
-                                                   parent=self)
-        self._countdown_overlay.present()
-
-        remaining = self.timer_delay
-
-        def _tick():
-            nonlocal remaining
-            remaining -= 1
-            if remaining > 0:
-                if self._countdown_overlay:
-                    self._countdown_overlay.set_remaining(remaining)
-                return True
-            else:
-                if self._countdown_overlay:
-                    self._countdown_overlay.close()
-                    self._countdown_overlay = None
-                GLib.timeout_add(150, lambda: (callback(), False)[1])
-                return False
-
-        self._countdown_source_id = GLib.timeout_add(1000, _tick)
-
-    def return_from_editor(self):
+    def _on_editor_destroy(*_):
+      if self._active_editor is editor:
         self._active_editor = None
+        self.return_from_editor()
 
+    editor.connect("destroy", _on_editor_destroy)
+
+    editor.present()
+    self.set_visible(False)
+
+  def on_area_clicked(self, btn):
+    self.set_visible(False)
+
+    def _run_selector():
+      bg_pb = (
+          ScreenshotEngine.capture_fullscreen()
+          if is_wayland_session()
+          else None
+      )
+      selector = AreaSelectorWindow(parent=self, bg_pixbuf=bg_pb)
+
+      def _finished(rect):
+        area_w = selector.area.get_width()
+        area_h = selector.area.get_height()
+        selector.set_visible(False)
         try:
-            self.set_visible(True)
-            self.present()
-            self.grab_focus()
-        except Exception as e:
-            print(f"⚠ return_from_editor: {e}")
+          selector.unmap()
+        except Exception:
+          pass
+        selector.close()
+        if rect is None:
+          self.set_visible(True)
+          return
 
-    def _open_editor(self, pixbuf):
-        if pixbuf is None:
-            print("✘ Aufnahme fehlgeschlagen")
-            self.set_visible(True)
-            self.present()
-            return
+        x, y, w, h = rect
+        print(
+            f"→ Auswahl (Overlay): x={x} y={y} w={w} h={h} (Fläche"
+            f" {area_w}×{area_h})"
+        )
 
-        self._reset_timer()
-
-        try:
-            editor = EditorWindow(
-                image_pixbuf=pixbuf,
-                application=self.get_application(),
-                on_back=self.return_from_editor,
-            )
-        except Exception as e:
-            print(f"✘ Editor konnte nicht geöffnet werden: {e}")
-            self.set_visible(True)
-            self.present()
-            return
-
-        self._active_editor = editor
-
-        def _on_editor_destroy(*_):
-            if self._active_editor is editor:
-                self._active_editor = None
-                self.return_from_editor()
-
-        editor.connect("destroy", _on_editor_destroy)
-
-        editor.present()
-        self.set_visible(False)
-
-    def on_area_clicked(self, btn):
-        self.set_visible(False)
-
-        def _run_selector():
-            bg_pb = ScreenshotEngine.capture_fullscreen() if is_wayland_session() else None
-            selector = AreaSelectorWindow(parent=self, bg_pixbuf=bg_pb)
-
-            def _finished(rect):
-                area_w = selector.area.get_width()
-                area_h = selector.area.get_height()
-                selector.set_visible(False)
-                try:
-                    selector.unmap()
-                except Exception:
-                    pass
-                selector.close()
-                if rect is None:
-                    self.set_visible(True)
-                    return
-
-                x, y, w, h = rect
-                print(f"→ Auswahl (Overlay): x={x} y={y} w={w} h={h} (Fläche {area_w}×{area_h})")
-
-                def _do_capture():
-                    def _cap():
-                        try:
-                            if is_wayland_session():
-                                base_pb = bg_pb if bg_pb is not None else ScreenshotEngine._wayland_capture()
-                                pb = ScreenshotEngine._crop_pixbuf_normalized(
-                                    base_pb, x, y, w, h, area_w, area_h
-                                )
-                                if pb is not None:
-                                    print(f"✔ Aufnahme (Wayland Bereich): {pb.get_width()}x{pb.get_height()}")
-                            else:
-                                display = Gdk.Display.get_default()
-                                scale = 1
-                                if display:
-                                    monitors = display.get_monitors()
-                                    if monitors.get_n_items() > 0:
-                                        scale = monitors.get_item(0).get_scale_factor()
-                                x_corr = max(0.0, x + X11_AREA_X_OFFSET_PX)
-                                y_corr = max(0.0, y + X11_AREA_Y_OFFSET_PX)
-                                pb = ScreenshotEngine.capture_area(
-                                    int(round(x_corr * scale)),
-                                    int(round(y_corr * scale)),
-                                    int(round(w * scale)),
-                                    int(round(h * scale)),
-                                )
-                            self._open_editor(pb)
-                        except Exception as e:
-                            print(f"✘ Fehler bei der Bereichsaufnahme: {e}")
-                            self.set_visible(True)
-                            self.present()
-                        return False
-                    GLib.timeout_add(250, _cap)
-
-                self._start_countdown(_do_capture)
-
-            selector.on_finish = _finished
-            selector.present()
+        def _do_capture():
+          def _cap():
+            try:
+              if is_wayland_session():
+                base_pb = (
+                    bg_pb
+                    if bg_pb is not None
+                    else ScreenshotEngine._wayland_capture()
+                )
+                pb = ScreenshotEngine._crop_pixbuf_normalized(
+                    base_pb, x, y, w, h, area_w, area_h
+                )
+                if pb is not None:
+                  print(
+                      "✔ Aufnahme (Wayland Bereich):"
+                      f" {pb.get_width()}x{pb.get_height()}"
+                  )
+              else:
+                display = Gdk.Display.get_default()
+                scale = 1
+                if display:
+                  monitors = display.get_monitors()
+                  if monitors.get_n_items() > 0:
+                    scale = monitors.get_item(0).get_scale_factor()
+                x_corr = max(0.0, x + X11_AREA_X_OFFSET_PX)
+                y_corr = max(0.0, y + X11_AREA_Y_OFFSET_PX)
+                pb = ScreenshotEngine.capture_area(
+                    int(round(x_corr * scale)),
+                    int(round(y_corr * scale)),
+                    int(round(w * scale)),
+                    int(round(h * scale)),
+                )
+              self._open_editor(pb)
+            except Exception as e:
+              print(f"✘ Fehler bei der Bereichsaufnahme: {e}")
+              self.set_visible(True)
+              self.present()
             return False
 
-        GLib.timeout_add(200, _run_selector)
-
-    def on_fullscreen_clicked(self, btn):
-        self.set_visible(False)
-
-        def _do_capture():
-            def _cap_in_thread():
-                try:
-                    print("🔍 Starte capture_fullscreen() im Thread...")
-                    pb = ScreenshotEngine.capture_fullscreen()
-                    if pb is None:
-                        print("✘ capture_fullscreen() returned None")
-                    else:
-                        print(f"✓ Screenshot captured: {pb.get_width()}x{pb.get_height()}")
-                    
-                    # Rufe UI-Update vom GUI-Thread aus auf
-                    GLib.idle_add(lambda: self._open_editor(pb))
-                except Exception as e:
-                    print(f"✘ Fehler bei der Vollbildaufnahme: {e}")
-                    import traceback
-                    traceback.print_exc()
-                    GLib.idle_add(lambda: (self.set_visible(True), self.present()))
-            
-            # Starte in separatem Thread, um GTK nicht zu blockieren
-            thread = threading.Thread(target=_cap_in_thread, daemon=True)
-            thread.start()
+          GLib.timeout_add(250, _cap)
 
         self._start_countdown(_do_capture)
 
-    def on_window_clicked(self, btn):
-        self.set_visible(False)
+      selector.on_finish = _finished
+      selector.present()
+      return False
 
-        def _do_capture():
-            def _cap_in_thread():
-                try:
-                    print("🔍 Starte capture_active_window() im Thread...")
-                    pb = ScreenshotEngine.capture_active_window()
-                    if pb is None:
-                        print("✘ capture_active_window() returned None")
-                    else:
-                        print(f"✓ Screenshot captured: {pb.get_width()}x{pb.get_height()}")
-                    
-                    # Rufe UI-Update vom GUI-Thread aus auf
-                    GLib.idle_add(lambda: self._open_editor(pb))
-                except Exception as e:
-                    print(f"✘ Fehler bei der Fensteraufnahme: {e}")
-                    import traceback
-                    traceback.print_exc()
-                    GLib.idle_add(lambda: (self.set_visible(True), self.present()))
-            
-            # Starte in separatem Thread, um GTK nicht zu blockieren
-            thread = threading.Thread(target=_cap_in_thread, daemon=True)
-            thread.start()
+    GLib.timeout_add(200, _run_selector)
 
-        self._start_countdown(_do_capture)
+  def on_fullscreen_clicked(self, btn):
+    self.set_visible(False)
+
+    def _do_capture():
+      def _cap():
+        try:
+          pb = ScreenshotEngine.capture_fullscreen()
+          self._open_editor(pb)
+        except Exception as e:
+          print(f"✘ Fehler bei der Vollbildaufnahme: {e}")
+          self.set_visible(True)
+          self.present()
+        return False
+
+      GLib.timeout_add(150, _cap)
+
+    self._start_countdown(_do_capture)
+
 
 # ==============================================================================
 #  APP-EINSTIEGSPUNKT
 # ==============================================================================
 
+
 class GuideOSApp(Adw.Application):
-    def __init__(self):
-        super().__init__(application_id=APP_ID)
-        self.start_window = None
-        self.connect("startup", self._register_custom_icon_path)
 
-    def _register_custom_icon_path(self, _app):
-        display = Gdk.Display.get_default()
-        if display is not None and os.path.isdir(SOURCE_ICON_THEME_DIR):
-            Gtk.IconTheme.get_for_display(display).add_search_path(
-                SOURCE_ICON_THEME_DIR
-            )
+  def __init__(self):
+    super().__init__(application_id=APP_ID)
+    self.start_window = None
 
-    def do_activate(self):
-        if self.start_window is None:
-            self.start_window = StartWindow(application=self)
-        self.start_window.set_visible(True)
-        self.start_window.present()
+  def do_activate(self):
+    if self.start_window is None:
+      self.start_window = StartWindow(application=self)
+    self.start_window.set_visible(True)
+    self.start_window.present()
 
 
 def main():
-    app = GuideOSApp()
-    return app.run(sys.argv)
+  app = GuideOSApp()
+  return app.run(sys.argv)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+  sys.exit(main())
