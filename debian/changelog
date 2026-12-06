@@ -1,3 +1,14 @@
+guideos-screenshot-editor (3.2.3) unstable; urgency=medium
+
+  * Replaced the screenshot engine, area-selection overlay, countdown overlay
+    and start window with the 3.2-1 versions; the editor window is unchanged.
+  * Improved screenshot capture on GNOME/Wayland (GNOME Shell D-Bus, XDG
+    Screenshot portal, grim and gnome-screenshot fallbacks).
+  * Area selection on Wayland now shows the captured desktop as backdrop and
+    crops the selection from it.
+
+ -- Actionschnitzel <actionschnitzel@guideos.de>  Sun, 06 Dec 2026 18:35:00 +0100
+
 guideos-screenshot-editor (3.2.2) unstable; urgency=medium
 
   * Replaced bundled PNG tool pixmaps with scalable symbolic SVG icons and

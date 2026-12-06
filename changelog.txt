@@ -4,6 +4,15 @@ Vollständige Nachverfolgung aller dokumentierten und implementierten Änderunge
 
 ---
 
+## [3.2.3] – 2026-12-06
+
+### Geändert
+- Screenshot-Werkzeug (`ScreenshotEngine`, `AreaSelectorWindow`, `CountdownOverlay`, `StartWindow`) durch den Stand `3.2-1` ersetzt. Der Editor (`EditorWindow`) bleibt unverändert.
+- Aufnahme unter GNOME/Wayland verbessert (GNOME Shell D-Bus, XDG Desktop Portal, `grim`, `gnome-screenshot`).
+- Bereichsauswahl unter Wayland nutzt das aufgenommene Desktop-Bild als Hintergrund und schneidet die Auswahl daraus zu.
+
+---
+
 ## [3.2-0-combined] – 2026-11-28
 
 ### Behoben
