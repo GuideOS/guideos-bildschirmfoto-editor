@@ -1,32 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # ==============================================================================
-#  GuideOS Bildschirmfoto-Editor – GTK4 + libadwaita
+#  GuideOS Bildschirmfoto-Editor \u2013 GTK4 + libadwaita
 #  Version:   3.2-0-combined
 #  Stand:     2026-11-28
 #  Autor:     evilware666 & Helga (KI Assisitent)
 #  Lizenz:    GPLv.3
 # ==============================================================================
 
-import sys
-import os
 import io
-import re
-import math
 import json
-import time
-import uuid
+import math
+import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
+import uuid
 import warnings
-import threading
 from datetime import datetime
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 import cairo
 import gi
+
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Gtk, Adw, Gdk, GdkPixbuf, GLib, Gio
@@ -38,14 +38,11 @@ from gi.repository import Gtk, Adw, Gdk, GdkPixbuf, GLib, Gio
 APP_ID = "de.guideos.ScreenshotEditor"
 CONFIG_FILE = os.path.expanduser("~/.config/guideos-screenshot-editor.json")
 PIXMAPS_DIR = "/usr/share/pixmaps/"
-SOURCE_ICON_THEME_DIR = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "usr", "share", "icons"
-)
 
 X11_BLUE_RGB = (0.1451, 0.4510, 0.7490)
 OVERLAY_ALPHA = 0.28
 
-# Kleine Korrektur (~2 mm links / ~3–4 mm unten bei Standard-DPI) für X11-Bereichsauswahl
+# Kleine Korrektur (~2 mm links / ~3\u20134 mm unten bei Standard-DPI) f\u00fcr X11-Bereichsauswahl
 X11_AREA_X_OFFSET_PX = 1
 X11_AREA_Y_OFFSET_PX = 22
 
@@ -77,310 +74,422 @@ DEFAULT_WINDOW_STATES = {
 #  HILFSFUNKTIONEN (CSS, SESSION)
 # ==============================================================================
 
+
 def _apply_css(css_text, priority=Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION):
-    display = Gdk.Display.get_default()
-    if display is None:
-        return
-    provider = Gtk.CssProvider()
-    if hasattr(provider, "load_from_string"):
-        provider.load_from_string(css_text)
-    else:
-        provider.load_from_data(css_text.encode("utf-8"))
-    Gtk.StyleContext.add_provider_for_display(display, provider, priority)
+  display = Gdk.Display.get_default()
+  if display is None:
+    return
+  provider = Gtk.CssProvider()
+  if hasattr(provider, "load_from_string"):
+    provider.load_from_string(css_text)
+  else:
+    provider.load_from_data(css_text.encode("utf-8"))
+  Gtk.StyleContext.add_provider_for_display(display, provider, priority)
 
 
 def is_wayland_session():
-    session_type = os.environ.get("XDG_SESSION_TYPE", "").lower()
-    if session_type == "wayland":
-        return True
-    if os.environ.get("WAYLAND_DISPLAY"):
-        display = Gdk.Display.get_default()
-        if display and "Wayland" in type(display).__name__:
-            return True
-    return False
+  session_type = os.environ.get("XDG_SESSION_TYPE", "").lower()
+  if session_type == "wayland":
+    return True
+  if os.environ.get("WAYLAND_DISPLAY"):
+    display = Gdk.Display.get_default()
+    if display and "Wayland" in type(display).__name__:
+      return True
+  return False
+
 
 # ==============================================================================
 #  KONFIGURATION & PERSISTENZ
 # ==============================================================================
 
+
 def _load_config():
-    try:
-        if os.path.exists(CONFIG_FILE):
-            with open(CONFIG_FILE, "r") as f:
-                return json.load(f)
-    except Exception:
-        pass
-    return {}
+  try:
+    if os.path.exists(CONFIG_FILE):
+      with open(CONFIG_FILE, "r") as f:
+        return json.load(f)
+  except Exception:
+    pass
+  return {}
 
 
 def _save_config(updates):
-    try:
-        os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
-        cfg = _load_config()
-        cfg.update(updates)
-        with open(CONFIG_FILE, "w") as f:
-            json.dump(cfg, f, indent=2)
-    except Exception as e:
-        print(f"Konnte Config nicht speichern: {e}")
+  try:
+    os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
+    cfg = _load_config()
+    cfg.update(updates)
+    with open(CONFIG_FILE, "w") as f:
+      json.dump(cfg, f, indent=2)
+  except Exception as e:
+    print(f"Konnte Config nicht speichern: {e}")
 
 
 def load_window_state(key):
-    defaults = DEFAULT_WINDOW_STATES.get(
-        key, {"width": 800, "height": 600, "maximized": False}
-    )
-    cfg = _load_config()
-    win_cfg = cfg.get("window_states", {})
-    if not isinstance(win_cfg, dict):
-        return dict(defaults)
-    entry = win_cfg.get(key, {})
-    if not isinstance(entry, dict):
-        return dict(defaults)
-    try:
-        w = int(entry.get("width", defaults["width"]))
-        h = int(entry.get("height", defaults["height"]))
-        m = bool(entry.get("maximized", defaults["maximized"]))
-        return {
-            "width": max(300, w),
-            "height": max(300, h),
-            "maximized": m,
-        }
-    except Exception:
-        return dict(defaults)
+  defaults = DEFAULT_WINDOW_STATES.get(
+      key, {"width": 800, "height": 600, "maximized": False}
+  )
+  cfg = _load_config()
+  win_cfg = cfg.get("window_states", {})
+  if not isinstance(win_cfg, dict):
+    return dict(defaults)
+  entry = win_cfg.get(key, {})
+  if not isinstance(entry, dict):
+    return dict(defaults)
+  try:
+    w = int(entry.get("width", defaults["width"]))
+    h = int(entry.get("height", defaults["height"]))
+    m = bool(entry.get("maximized", defaults["maximized"]))
+    return {
+        "width": max(300, w),
+        "height": max(300, h),
+        "maximized": m,
+    }
+  except Exception:
+    return dict(defaults)
 
 
 def save_window_state(key, width, height, maximized):
-    cfg = _load_config()
-    win_states = cfg.get("window_states")
-    if not isinstance(win_states, dict):
-        win_states = {}
-    win_states[key] = {
-        "width": max(300, int(width)),
-        "height": max(300, int(height)),
-        "maximized": bool(maximized),
-    }
-    _save_config({"window_states": win_states})
+  cfg = _load_config()
+  win_states = cfg.get("window_states")
+  if not isinstance(win_states, dict):
+    win_states = {}
+  win_states[key] = {
+      "width": max(300, int(width)),
+      "height": max(300, int(height)),
+      "maximized": bool(maximized),
+  }
+  _save_config({"window_states": win_states})
 
 
 def _attach_window_state_persistence(win, state_key):
-    state = load_window_state(state_key)
-    win.set_default_size(state["width"], state["height"])
-    if state["maximized"]:
-        win.maximize()
+  state = load_window_state(state_key)
+  win.set_default_size(state["width"], state["height"])
+  if state["maximized"]:
+    win.maximize()
 
-    def _capture_current_state():
-        w = win.get_width()
-        h = win.get_height()
-        if w <= 0 or h <= 0:
-            w, h = win.get_default_size()
-        is_max = bool(win.is_maximized())
-        if not is_max and w > 0 and h > 0:
-            save_window_state(state_key, w, h, False)
-        elif is_max:
-            prev = load_window_state(state_key)
-            save_window_state(state_key, prev["width"], prev["height"], True)
+  def _capture_current_state():
+    w = win.get_width()
+    h = win.get_height()
+    if w <= 0 or h <= 0:
+      w, h = win.get_default_size()
+    is_max = bool(win.is_maximized())
+    if not is_max and w > 0 and h > 0:
+      save_window_state(state_key, w, h, False)
+    elif is_max:
+      prev = load_window_state(state_key)
+      save_window_state(state_key, prev["width"], prev["height"], True)
 
-    def _on_notify_max(_w, _pspec):
-        _capture_current_state()
+  def _on_notify_max(_w, _pspec):
+    _capture_current_state()
 
-    def _on_close_request(_w, *_args):
-        _capture_current_state()
-        return False
+  def _on_close_request(_w, *_args):
+    _capture_current_state()
+    return False
 
-    win.connect("notify::maximized", _on_notify_max)
-    win.connect("close-request", _on_close_request)
+  win.connect("notify::maximized", _on_notify_max)
+  win.connect("close-request", _on_close_request)
 
 
 def load_tool_settings():
-    cfg = _load_config()
-    out = dict(DEFAULT_TOOL_SETTINGS)
-    out["tool_line_widths"] = dict(DEFAULT_TOOL_SETTINGS["tool_line_widths"])
-    try:
-        if isinstance(cfg.get("tool_color"), list) and len(cfg["tool_color"]) == 4:
-            out["color"] = [float(x) for x in cfg["tool_color"]]
-        for k_src, k_dst, cast in [
-            ("tool_line_width",      "line_width",      float),
-            ("tool_text_size",       "text_size",       float),
-            ("tool_magnifier_scale", "magnifier_scale", float),
-            ("tool_pixel_size",      "pixel_size",      int),
-            ("tool_zoom_level",      "zoom_level",      float),
-        ]:
-            if k_src in cfg:
-                out[k_dst] = cast(cfg[k_src])
+  cfg = _load_config()
+  out = dict(DEFAULT_TOOL_SETTINGS)
+  out["tool_line_widths"] = dict(DEFAULT_TOOL_SETTINGS["tool_line_widths"])
+  try:
+    if isinstance(cfg.get("tool_color"), list) and len(cfg["tool_color"]) == 4:
+      out["color"] = [float(x) for x in cfg["tool_color"]]
+    for k_src, k_dst, cast in [
+        ("tool_line_width", "line_width", float),
+        ("tool_text_size", "text_size", float),
+        ("tool_magnifier_scale", "magnifier_scale", float),
+        ("tool_pixel_size", "pixel_size", int),
+        ("tool_zoom_level", "zoom_level", float),
+    ]:
+      if k_src in cfg:
+        out[k_dst] = cast(cfg[k_src])
 
-        for t in LINE_WIDTH_TOOLS:
-            out["tool_line_widths"][t] = out["line_width"]
+    for t in LINE_WIDTH_TOOLS:
+      out["tool_line_widths"][t] = out["line_width"]
 
-        saved_widths = cfg.get("tool_line_widths")
-        if isinstance(saved_widths, dict):
-            for t in LINE_WIDTH_TOOLS:
-                if t in saved_widths:
-                    out["tool_line_widths"][t] = float(saved_widths[t])
-    except Exception:
-        pass
-    return out
+    saved_widths = cfg.get("tool_line_widths")
+    if isinstance(saved_widths, dict):
+      for t in LINE_WIDTH_TOOLS:
+        if t in saved_widths:
+          out["tool_line_widths"][t] = float(saved_widths[t])
+  except Exception:
+    pass
+  return out
 
 
 def save_tool_settings(s):
-    widths_map = {}
-    src_map = s.get("tool_line_widths") or {}
-    for t in LINE_WIDTH_TOOLS:
-        widths_map[t] = float(src_map.get(t, s["line_width"]))
+  widths_map = {}
+  src_map = s.get("tool_line_widths") or {}
+  for t in LINE_WIDTH_TOOLS:
+    widths_map[t] = float(src_map.get(t, s["line_width"]))
 
-    _save_config({
-        "tool_color":           list(s["color"]),
-        "tool_line_width":      float(s["line_width"]),
-        "tool_line_widths":     widths_map,
-        "tool_text_size":       float(s["text_size"]),
-        "tool_magnifier_scale": float(s["magnifier_scale"]),
-        "tool_pixel_size":      int(s["pixel_size"]),
-        "tool_zoom_level":      float(s["zoom_level"]),
-    })
+  _save_config({
+      "tool_color": list(s["color"]),
+      "tool_line_width": float(s["line_width"]),
+      "tool_line_widths": widths_map,
+      "tool_text_size": float(s["text_size"]),
+      "tool_magnifier_scale": float(s["magnifier_scale"]),
+      "tool_pixel_size": int(s["pixel_size"]),
+      "tool_zoom_level": float(s["zoom_level"]),
+  })
 
 
 def load_save_folder():
-    folder = _load_config().get("save_folder")
-    if folder and os.path.isdir(folder):
-        return folder
-    home = os.path.expanduser("~")
-    for candidate in ("Bilder", "Pictures"):
-        path = os.path.join(home, candidate)
-        if os.path.isdir(path):
-            return path
-    return home
+  folder = _load_config().get("save_folder")
+  if folder and os.path.isdir(folder):
+    return folder
+  home = os.path.expanduser("~")
+  for candidate in ("Bilder", "Pictures"):
+    path = os.path.join(home, candidate)
+    if os.path.isdir(path):
+      return path
+  return home
 
 
 def save_save_folder(folder):
-    _save_config({"save_folder": folder})
+  _save_config({"save_folder": folder})
 
 
 def load_timer_setting():
-    d = _load_config().get("timer_delay", 0)
-    return d if d in (0, 3, 5, 10) else 0
+  d = _load_config().get("timer_delay", 0)
+  return d if d in (0, 3, 5, 10) else 0
 
 
 def save_timer_setting(d):
-    _save_config({"timer_delay": d})
+  _save_config({"timer_delay": d})
 
 
 def load_default_app():
-    cfg = _load_config()
-    return cfg.get("default_app"), cfg.get("default_app_name")
+  cfg = _load_config()
+  return cfg.get("default_app"), cfg.get("default_app_name")
 
 
 def save_default_app(app_path, app_name):
-    _save_config({"default_app": app_path, "default_app_name": app_name})
+  _save_config({"default_app": app_path, "default_app_name": app_name})
+
 
 # ==============================================================================
-#  APP-ICONS
+#  ICON-LOADER & APP-ICONS
 # ==============================================================================
 
-def load_tool_icon(icon_name, size):
-    display = Gdk.Display.get_default()
-    if display is None:
-        return None
-    theme = Gtk.IconTheme.get_for_display(display)
-    if not theme.has_icon(icon_name):
-        return None
-    image = Gtk.Image.new_from_icon_name(icon_name)
-    image.set_pixel_size(size)
-    return image
+_ICON_CACHE = {}
+_ICON_DIR_LISTING = None
+
+
+def _get_dir_listing():
+  global _ICON_DIR_LISTING
+  if _ICON_DIR_LISTING is not None:
+    return _ICON_DIR_LISTING
+
+  import unicodedata
+
+  listing = {}
+  try:
+    for f in os.listdir(PIXMAPS_DIR):
+      key = unicodedata.normalize("NFC", f).lower()
+      listing[key] = f
+      base, _ = os.path.splitext(f)
+      key2 = unicodedata.normalize("NFC", base).lower()
+      listing.setdefault(key2, f)
+  except Exception as e:
+    print(f"\u2718 Kann {PIXMAPS_DIR} nicht lesen: {e}", flush=True)
+
+  _ICON_DIR_LISTING = listing
+  return listing
+
+
+def _find_icon_file(name):
+  import unicodedata
+
+  listing = _get_dir_listing()
+  extensions = [".png", ".svg", ".jpg", ".jpeg"]
+  if "." in name and name.rsplit(".", 1)[-1].lower() in (
+      "png",
+      "svg",
+      "jpg",
+      "jpeg",
+  ):
+    candidates = [name]
+  else:
+    candidates = [name + ext for ext in extensions]
+
+  for cand in candidates:
+    key = unicodedata.normalize("NFC", cand).lower()
+    if key in listing:
+      return os.path.join(PIXMAPS_DIR, listing[key])
+  return None
+
+
+def load_pixmap_icon(custom_names, size):
+  for name in custom_names:
+    path = _find_icon_file(name)
+    if not path:
+      continue
+    key = (path, size)
+    if key in _ICON_CACHE:
+      texture = _ICON_CACHE[key]
+      img = Gtk.Image.new_from_paintable(texture)
+      img.set_pixel_size(size)
+      return img
+    try:
+      gfile = Gio.File.new_for_path(path)
+      texture = Gdk.Texture.new_from_file(gfile)
+      _ICON_CACHE[key] = texture
+      img = Gtk.Image.new_from_paintable(texture)
+      img.set_pixel_size(size)
+      return img
+    except Exception:
+      pass
+    try:
+      with open(path, "rb") as f:
+        data = f.read()
+      gbytes = GLib.Bytes.new(data)
+
+      texture = Gdk.Texture.new_from_bytes(gbytes)
+      _ICON_CACHE[key] = texture
+      img = Gtk.Image.new_from_paintable(texture)
+      img.set_pixel_size(size)
+      return img
+    except Exception:
+      pass
+    try:
+      pb = GdkPixbuf.Pixbuf.new_from_file(path)
+      texture = Gdk.Texture.new_from_pixbuf(pb)
+      _ICON_CACHE[key] = texture
+      img = Gtk.Image.new_from_paintable(texture)
+      img.set_pixel_size(size)
+      return img
+    except Exception:
+      pass
+  return None
 
 
 def load_program_icon():
-    for name in ("guideos-screenshot.png", "guideos.png",
-                 "screenshot-editor.png", "Bildschirmfoto.png"):
-        path = os.path.join(PIXMAPS_DIR, name)
-        if os.path.exists(path):
-            return path
-    return None
+  for name in (
+      "guideos-screenshot.png",
+      "guideos.png",
+      "screenshot-editor.png",
+      "Bildschirmfoto.png",
+  ):
+    path = os.path.join(PIXMAPS_DIR, name)
+    if os.path.exists(path):
+      return path
+  return None
 
 
 def get_app_icon(app_name, app_path):
-    display = Gdk.Display.get_default()
-    if display is None:
-        return None
-    theme = Gtk.IconTheme.get_for_display(display)
-
-    icon_map = {"gimp": "gimp", "krita": "krita", "pinta": "pinta",
-                "inkscape": "inkscape", "eog": "eog", "shotwell": "shotwell",
-                "libreoffice": "libreoffice-draw",
-                "kolourpaint": "kolourpaint", "mypaint": "mypaint",
-                "firefox": "firefox", "google-chrome": "google-chrome",
-                "chromium": "chromium-browser", "display": "imagemagick"}
-
-    names = [app_name.lower(),
-             app_path.split("/")[-1].lower(),
-             app_name.lower().replace(" ", ""),
-             app_name.lower().replace(" ", "-")]
-    candidates = []
-    for n in names:
-        if n in icon_map:
-            candidates.append(icon_map[n])
-        candidates.append(n)
-    candidates.extend(["applications-graphics", "image-x-generic", "image-viewer"])
-
-    for ic in candidates:
-        try:
-            if theme.has_icon(ic):
-                return theme.load_icon(ic, 32, 0)
-        except Exception:
-            pass
-
-    for p in (f"/usr/share/applications/{app_name.lower()}.desktop",
-              f"/usr/share/applications/{app_path.split('/')[-1]}.desktop"):
-        if os.path.exists(p):
-            try:
-                with open(p, "r", errors="ignore") as f:
-                    for line in f:
-                        if line.startswith("Icon="):
-                            ic = line.split("=", 1)[1].strip()
-                            try:
-                                if theme.has_icon(ic):
-                                    return theme.load_icon(ic, 32, 0)
-                            except Exception:
-                                pass
-            except Exception:
-                pass
+  display = Gdk.Display.get_default()
+  if display is None:
     return None
+  theme = Gtk.IconTheme.get_for_display(display)
+
+  icon_map = {
+      "gimp": "gimp",
+      "krita": "krita",
+      "pinta": "pinta",
+      "inkscape": "inkscape",
+      "eog": "eog",
+      "shotwell": "shotwell",
+      "libreoffice": "libreoffice-draw",
+      "kolourpaint": "kolourpaint",
+      "mypaint": "mypaint",
+      "firefox": "firefox",
+      "google-chrome": "google-chrome",
+      "chromium": "chromium-browser",
+      "display": "imagemagick",
+  }
+
+  names = [
+      app_name.lower(),
+      app_path.split("/")[-1].lower(),
+      app_name.lower().replace(" ", ""),
+      app_name.lower().replace(" ", "-"),
+  ]
+  candidates = []
+  for n in names:
+    if n in icon_map:
+      candidates.append(icon_map[n])
+    candidates.append(n)
+  candidates.extend(["applications-graphics", "image-x-generic", "image-viewer"])
+
+  for ic in candidates:
+    try:
+      if theme.has_icon(ic):
+        return theme.load_icon(ic, 32, 0)
+    except Exception:
+      pass
+
+  for p in (
+      f"/usr/share/applications/{app_name.lower()}.desktop",
+      f"/usr/share/applications/{app_path.split('/')[-1]}.desktop",
+  ):
+    if os.path.exists(p):
+      try:
+        with open(p, "r", errors="ignore") as f:
+          for line in f:
+            if line.startswith("Icon="):
+              ic = line.split("=", 1)[1].strip()
+              try:
+                if theme.has_icon(ic):
+                  return theme.load_icon(ic, 32, 0)
+              except Exception:
+                pass
+      except Exception:
+        pass
+  return None
 
 
 def find_installed_image_apps():
-    known = [("GIMP", "gimp"), ("Krita", "krita"), ("Pinta", "pinta"),
-             ("Inkscape", "inkscape"), ("Shotwell", "shotwell"),
-             ("GNOME Bildbetrachter", "eog"),
-             ("LibreOffice Draw", "libreoffice"),
-             ("KolourPaint", "kolourpaint"), ("MyPaint", "mypaint"),
-             ("Firefox", "firefox"), ("Chrome", "google-chrome"),
-             ("Chromium", "chromium"), ("ImageMagick", "display")]
-    found = []
-    paths = os.environ.get("PATH", "").split(":")
-    for name, binary in known:
-        for p in paths:
-            full = os.path.join(p, binary)
-            if os.path.exists(full) and os.access(full, os.X_OK):
-                try:
-                    icon = get_app_icon(name, full)
-                except Exception:
-                    icon = None
-                found.append((name, full, icon))
-                break
-    return found
+  known = [
+      ("GIMP", "gimp"),
+      ("Krita", "krita"),
+      ("Pinta", "pinta"),
+      ("Inkscape", "inkscape"),
+      ("Shotwell", "shotwell"),
+      ("GNOME Bildbetrachter", "eog"),
+      ("LibreOffice Draw", "libreoffice"),
+      ("KolourPaint", "kolourpaint"),
+      ("MyPaint", "mypaint"),
+      ("Firefox", "firefox"),
+      ("Chrome", "google-chrome"),
+      ("Chromium", "chromium"),
+      ("ImageMagick", "display"),
+  ]
+  found = []
+  paths = os.environ.get("PATH", "").split(":")
+  for name, binary in known:
+    for p in paths:
+      full = os.path.join(p, binary)
+      if os.path.exists(full) and os.access(full, os.X_OK):
+        try:
+          icon = get_app_icon(name, full)
+        except Exception:
+          icon = None
+        found.append((name, full, icon))
+        break
+  return found
+
 
 # ==============================================================================
 #  TOOL-KONSTANTEN
 # ==============================================================================
 
+
 class Tool:
-    SELECT    = "select"
-    LINE      = "line"
-    RECT      = "rect"
-    ELLIPSE   = "ellipse"
-    ARROW     = "arrow"
-    TEXT      = "text"
-    MAGNIFIER = "magnifier"
-    MARKER    = "marker"
-    FREEHAND  = "freehand"
-    PIXELATE  = "pixelate"
+  SELECT = "select"
+  LINE = "line"
+  RECT = "rect"
+  ELLIPSE = "ellipse"
+  ARROW = "arrow"
+  TEXT = "text"
+  MAGNIFIER = "magnifier"
+  MARKER = "marker"
+  FREEHAND = "freehand"
+  PIXELATE = "pixelate"
+
 
 # ==============================================================================
 #  SCREENSHOT-ENGINE (Wayland D-Bus/Portal + X11)
@@ -538,7 +647,7 @@ class ScreenshotEngine:
         ):
           return GdkPixbuf.Pixbuf.new_from_file(tmp_path)
     except subprocess.TimeoutExpired:
-      print("Wayland-Screenshot-Tool Zeitüberschreitung (übersprungen)")
+      print("Wayland-Screenshot-Tool Zeit\u00fcberschreitung (\u00fcbersprungen)")
     except Exception as e:
       print(f"Wayland-Fallback fehlgeschlagen: {e}")
     finally:
@@ -598,87 +707,131 @@ class ScreenshotEngine:
       return pb
 
   @staticmethod
+  def _xwd_to_pixbuf(data):
+    if not data or len(data) < 100:
+      return None
+    try:
+      import struct
+
+      hdr = struct.unpack(">21I", data[:84])
+      header_size = hdr[0]
+      pixmap_format = hdr[2]
+      width = hdr[4]
+      height = hdr[5]
+      bits_per_pixel = hdr[12]
+      bytes_per_line = hdr[13]
+      ncolors = hdr[20]
+
+      if width <= 0 or height <= 0 or pixmap_format != 2 or bits_per_pixel != 32:
+        return None
+
+      pixel_offset = header_size + (ncolors * 12)
+      expected_end = pixel_offset + bytes_per_line * height
+      if header_size < 100 or len(data) < expected_end:
+        return None
+
+      surf = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+      buf = surf.get_data()
+      stride = surf.get_stride()
+      mv = memoryview(data)
+
+      row_bytes = width * 4
+      if bytes_per_line == stride and bytes_per_line == row_bytes:
+        buf[: expected_end - pixel_offset] = mv[pixel_offset:expected_end]
+      else:
+        for y in range(height):
+          src_start = pixel_offset + y * bytes_per_line
+          dst_start = y * stride
+          buf[dst_start : dst_start + row_bytes] = mv[
+              src_start : src_start + row_bytes
+          ]
+
+      surf.mark_dirty()
+      return Gdk.pixbuf_get_from_surface(surf, 0, 0, width, height)
+    except Exception as e:
+      print(f"  XWD-Konvertierung fehlgeschlagen: {e}")
+      return None
+
+  @staticmethod
   def capture_fullscreen():
     if is_wayland_session():
       pb = ScreenshotEngine._wayland_capture()
       if pb is not None:
         print(
-            f"✔ Aufnahme (Wayland Vollbild): {pb.get_width()}x{pb.get_height()}"
+            f"\u2714 Aufnahme (Wayland Vollbild): {pb.get_width()}x{pb.get_height()}"
         )
         return pb
+
+    t0 = time.time()
+
+    if ScreenshotEngine._has("xwd"):
+      try:
+        r = subprocess.run(
+            ["xwd", "-root", "-silent"],
+            capture_output=True,
+            timeout=3,
+            stdin=subprocess.DEVNULL,
+        )
+        t1 = time.time()
+        print(f"  xwd dauerte {t1 - t0:.2f}s")
+        if r.returncode == 0 and r.stdout:
+          pb = ScreenshotEngine._xwd_to_pixbuf(r.stdout)
+          if pb is not None:
+            print(f"\u2714 Aufnahme (Vollbild, xwd): {pb.get_width()}x{pb.get_height()}")
+            return pb
+      except subprocess.TimeoutExpired:
+        print("  xwd Zeit\u00fcberschreitung")
 
     fd, tmp = tempfile.mkstemp(suffix=".png", prefix="gs_full_")
     os.close(fd)
     try:
-      t0 = time.time()
-
-      # 1. scrot zuerst (schnell unter X11)
       if ScreenshotEngine._has("scrot"):
+        t_s0 = time.time()
         r = subprocess.run(
             ["scrot", "-z", tmp],
             capture_output=True,
             timeout=3,
             stdin=subprocess.DEVNULL,
         )
-        t1 = time.time()
-        print(f"  scrot dauerte {t1 - t0:.2f}s")
+        t_s1 = time.time()
+        print(f"  scrot dauerte {t_s1 - t_s0:.2f}s")
         if (
             r.returncode == 0
             and os.path.exists(tmp)
             and os.path.getsize(tmp) > 0
         ):
           pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
-          print(
-              f"✔ Aufnahme (Vollbild, scrot):"
-              f" {pb.get_width()}x{pb.get_height()}"
-          )
+          print(f"\u2714 Aufnahme (Vollbild, scrot): {pb.get_width()}x{pb.get_height()}")
           return pb
 
-      # 2. maim als moderner Fallback
-      if ScreenshotEngine._has("maim"):
-        r = subprocess.run(
-            ["maim", tmp],
-            capture_output=True,
-            timeout=3,
-            stdin=subprocess.DEVNULL,
-        )
-        t1 = time.time()
-        print(f"  maim dauerte {t1 - t0:.2f}s")
-        if (
-            r.returncode == 0
-            and os.path.exists(tmp)
-            and os.path.getsize(tmp) > 0
-        ):
-          pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
-          print(
-              f"✔ Aufnahme (Vollbild, maim):"
-              f" {pb.get_width()}x{pb.get_height()}"
-          )
-          return pb
-
-      # 3. import als letzter Fallback (langsam)
       if not ScreenshotEngine._has("import"):
-        print("✘ Weder 'scrot', 'maim' noch ImageMagick 'import' gefunden")
+        print("\u2718 Kein passendes X11-Aufnahmewerkzeug gefunden")
         return None
+
+      t_i0 = time.time()
       env = os.environ.copy()
       env["MAGICK_THREAD_LIMIT"] = "1"
       r = subprocess.run(
-          ["import", "-window", "root", tmp],
+          ["import", "-window", "root", "-quality", "10", tmp],
           capture_output=True,
-          timeout=15,
+          timeout=3,
           stdin=subprocess.DEVNULL,
           env=env,
       )
-      t1 = time.time()
-      print(f"  import dauerte {t1 - t0:.2f}s")
-      if r.returncode != 0 or not os.path.exists(tmp):
-        print("✘ import fehlgeschlagen")
+      t_i1 = time.time()
+      print(f"  import dauerte {t_i1 - t_i0:.2f}s")
+      if (
+          r.returncode != 0
+          or not os.path.exists(tmp)
+          or os.path.getsize(tmp) == 0
+      ):
+        print("\u2718 import fehlgeschlagen oder Zeit\u00fcberschreitung")
         return None
       pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
-      print(f"✔ Aufnahme (Vollbild, import): {pb.get_width()}x{pb.get_height()}")
+      print(f"\u2714 Aufnahme (Vollbild, import): {pb.get_width()}x{pb.get_height()}")
       return pb
     except subprocess.TimeoutExpired:
-      print("✘ Vollbildaufnahme Zeitüberschreitung")
+      print("\u2718 Vollbildaufnahme Zeit\u00fcberschreitung")
       return None
     finally:
       try:
@@ -696,56 +849,17 @@ class ScreenshotEngine:
       cropped = ScreenshotEngine._crop_pixbuf(full_pb, x, y, w, h)
       if cropped is not None:
         print(
-            "✔ Aufnahme (Wayland Bereich):"
+            "\u2714 Aufnahme (Wayland Bereich):"
             f" {cropped.get_width()}x{cropped.get_height()}"
         )
         return cropped
 
-    # X11: scrot zuerst (schnell), dann maim, dann import
+    if not ScreenshotEngine._has("import"):
+      print("\u2718 ImageMagick 'import' nicht gefunden")
+      return None
     fd, tmp = tempfile.mkstemp(suffix=".png", prefix="gs_area_")
     os.close(fd)
     try:
-      if ScreenshotEngine._has("scrot"):
-        cmd = ["scrot", "-z", "-a", f"{int(x)},{int(y)},{int(w)},{int(h)}", tmp]
-        t0 = time.time()
-        r = subprocess.run(
-            cmd, capture_output=True, timeout=5, stdin=subprocess.DEVNULL
-        )
-        t1 = time.time()
-        print(f"  scrot (Bereich) dauerte {t1 - t0:.2f}s")
-        if (
-            r.returncode == 0
-            and os.path.exists(tmp)
-            and os.path.getsize(tmp) > 0
-        ):
-          pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
-          print(f"✔ Aufnahme (Bereich, scrot): {pb.get_width()}x{pb.get_height()}")
-          return pb
-
-      if ScreenshotEngine._has("maim"):
-        cmd = [
-            "maim",
-            "-g", f"{int(w)}x{int(h)}+{int(x)}+{int(y)}",
-            tmp,
-        ]
-        t0 = time.time()
-        r = subprocess.run(
-            cmd, capture_output=True, timeout=5, stdin=subprocess.DEVNULL
-        )
-        t1 = time.time()
-        print(f"  maim (Bereich) dauerte {t1 - t0:.2f}s")
-        if (
-            r.returncode == 0
-            and os.path.exists(tmp)
-            and os.path.getsize(tmp) > 0
-        ):
-          pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
-          print(f"✔ Aufnahme (Bereich, maim): {pb.get_width()}x{pb.get_height()}")
-          return pb
-
-      if not ScreenshotEngine._has("import"):
-        print("✘ ImageMagick 'import' nicht gefunden")
-        return None
       cmd = [
           "import",
           "-window",
@@ -762,18 +876,16 @@ class ScreenshotEngine:
       t1 = time.time()
       print(f"  import dauerte {t1 - t0:.2f}s")
       if r.returncode != 0 or not os.path.exists(tmp):
-        print("✘ Bereichsaufnahme fehlgeschlagen")
+        print("\u2718 Bereichsaufnahme fehlgeschlagen")
         return None
       pb = GdkPixbuf.Pixbuf.new_from_file(tmp)
-      print(f"✔ Aufnahme (Bereich): {pb.get_width()}x{pb.get_height()}")
+      print(f"\u2714 Aufnahme (Bereich): {pb.get_width()}x{pb.get_height()}")
       return pb
     finally:
       try:
         os.unlink(tmp)
-      except Exception:
+      except:
         pass
-
-
 # ==============================================================================
 #  BEREICHSAUSWAHL-OVERLAY (X11-Blau, ~28 % Deckkraft)
 # ==============================================================================
@@ -925,7 +1037,7 @@ class AreaSelectorWindow(Gtk.Window):
           "Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD
       )
       cr.set_font_size(14)
-      text = f"{int(round(w))} × {int(round(h))}"
+      text = f"{int(round(w))} \u00d7 {int(round(h))}"
       ext = cr.text_extents(text)
       tx = x + 10
       ty = y + 25 if y + 35 < height else y - 10
@@ -940,8 +1052,8 @@ class AreaSelectorWindow(Gtk.Window):
 
     cr.new_path()
     hint = (
-        "Bereich mit der Maus aufziehen – "
-        "Auswahl wird beim Loslassen übernommen   •   ESC = abbrechen"
+        "Bereich mit der Maus aufziehen \u2013 "
+        "Auswahl wird beim Loslassen \u00fcbernommen   \u2022   ESC = abbrechen"
     )
     cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
     cr.set_font_size(13)
@@ -1017,343 +1129,387 @@ class AreaSelectorWindow(Gtk.Window):
 #  TEXT-EINGABE-DIALOG
 # ==============================================================================
 
+
 class TextInputDialog:
-    @staticmethod
-    def show(parent, on_ok):
-        dialog = Adw.MessageDialog(
-            transient_for=parent, modal=True,
-            heading="Text eingeben",
-            body="Der Text wird an der angeklickten Stelle eingefügt.",
-        )
-        entry = Gtk.Entry()
-        entry.set_placeholder_text("Text hier eingeben…")
-        entry.set_margin_top(8); entry.set_margin_bottom(8)
-        dialog.set_extra_child(entry)
 
-        dialog.add_response("cancel", "Abbrechen")
-        dialog.add_response("ok", "OK")
-        dialog.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
-        dialog.set_default_response("ok")
-        dialog.set_close_response("cancel")
+  @staticmethod
+  def show(parent, on_ok):
+    dialog = Adw.MessageDialog(
+        transient_for=parent,
+        modal=True,
+        heading="Text eingeben",
+        body="Der Text wird an der angeklickten Stelle eingef\u00fcgt.",
+    )
+    entry = Gtk.Entry()
+    entry.set_placeholder_text("Text hier eingeben\u2026")
+    entry.set_margin_top(8)
+    entry.set_margin_bottom(8)
+    dialog.set_extra_child(entry)
 
-        def on_response(d, response):
-            if response == "ok":
-                text = entry.get_text().strip()
-                if text:
-                    on_ok(text)
-            d.close()
+    dialog.add_response("cancel", "Abbrechen")
+    dialog.add_response("ok", "OK")
+    dialog.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+    dialog.set_default_response("ok")
+    dialog.set_close_response("cancel")
 
-        dialog.connect("response", on_response)
-        dialog.present()
-        GLib.idle_add(lambda: (entry.grab_focus(), False)[1])
+    def on_response(d, response):
+      if response == "ok":
+        text = entry.get_text().strip()
+        if text:
+          on_ok(text)
+      d.close()
+
+    dialog.connect("response", on_response)
+    dialog.present()
+    GLib.idle_add(lambda: (entry.grab_focus(), False)[1])
+
 
 # ==============================================================================
 #  EDITOR-FENSTER (Hauptanwendung)
 # ==============================================================================
 
+
 class EditorWindow(Adw.ApplicationWindow):
 
-    TOOL_BTN_SIZE  = 36
-    TOOL_ICON_SIZE = 22
+  TOOL_BTN_SIZE = 42
+  TOOL_ICON_SIZE = 26
 
-    def __init__(self, image_pixbuf, on_back=None, **kwargs):
-        super().__init__(**kwargs)
-        self.set_title("GuideOS Bildschirmfoto-Editor")
-        self._on_back_callback = on_back
-        self._returning_to_start = False
-        _attach_window_state_persistence(self, "editor")
-        self.connect("close-request", self._on_window_close_request)
+  def __init__(self, image_pixbuf, on_back=None, **kwargs):
+    super().__init__(**kwargs)
+    self.set_title("GuideOS Bildschirmfoto-Editor")
+    self._on_back_callback = on_back
+    self._returning_to_start = False
+    _attach_window_state_persistence(self, "editor")
+    self.connect("close-request", self._on_window_close_request)
 
-        icon_path = load_program_icon()
-        if icon_path:
-            try:
-                self.set_icon_name(icon_path)
-            except Exception:
-                pass
+    icon_path = load_program_icon()
+    if icon_path:
+      try:
+        self.set_icon_name(icon_path)
+      except Exception:
+        pass
 
-        settings = load_tool_settings()
+    settings = load_tool_settings()
 
-        self.original_pixbuf    = image_pixbuf
-        self.background_surface = self._pixbuf_to_surface(image_pixbuf)
-        self.image_width        = self.background_surface.get_width()
-        self.image_height       = self.background_surface.get_height()
+    self.original_pixbuf = image_pixbuf
+    self.background_surface = self._pixbuf_to_surface(image_pixbuf)
+    self.image_width = self.background_surface.get_width()
+    self.image_height = self.background_surface.get_height()
 
-        self.shapes = []
-        self.undo_stack = []
-        self.redo_stack = []
+    self.shapes = []
+    self.undo_stack = []
+    self.redo_stack = []
 
-        self.current_tool = None
-        self._syncing_tools = False
-        self._syncing_dropdowns = False
-        self.current_color = tuple(settings["color"])
-        self.current_line_width = float(settings["line_width"])
-        self.tool_line_widths = dict(settings["tool_line_widths"])
-        self.current_text_size = float(settings["text_size"])
-        self.magnifier_scale = float(settings["magnifier_scale"])
-        self.pixel_size = int(settings["pixel_size"])
+    self.current_tool = None
+    self._syncing_tools = False
+    self._syncing_dropdowns = False
+    self.current_color = tuple(settings["color"])
+    self.current_line_width = float(settings["line_width"])
+    self.tool_line_widths = dict(settings["tool_line_widths"])
+    self.current_text_size = float(settings["text_size"])
+    self.magnifier_scale = float(settings["magnifier_scale"])
+    self.pixel_size = int(settings["pixel_size"])
 
-        self.drawing = False
-        self.start_x = self.start_y = 0.0
-        self.current_x = self.current_y = 0.0
-        self.freehand_points = []
+    self.drawing = False
+    self.start_x = self.start_y = 0.0
+    self.current_x = self.current_y = 0.0
+    self.freehand_points = []
 
-        self.selected_shape = None
-        self.moving_shape = False
-        self.move_last_x = self.move_last_y = 0.0
+    self.selected_shape = None
+    self.moving_shape = False
+    self.move_last_x = self.move_last_y = 0.0
 
-        saved_zoom = float(settings.get("zoom_level", 0.4))
-        display = Gdk.Display.get_default()
-        target_w, target_h = 1020, 680
-        if display:
-            monitors = display.get_monitors()
-            if monitors.get_n_items() > 0:
-                geo = monitors.get_item(0).get_geometry()
-                target_w = max(400, int(geo.width * 0.85))
-                target_h = max(300, int(geo.height * 0.75))
+    saved_zoom = float(settings.get("zoom_level", 0.4))
+    display = Gdk.Display.get_default()
+    target_w, target_h = 1020, 680
+    if display:
+      monitors = display.get_monitors()
+      if monitors.get_n_items() > 0:
+        geo = monitors.get_item(0).get_geometry()
+        target_w = max(400, int(geo.width * 0.85))
+        target_h = max(300, int(geo.height * 0.75))
 
-        if self.image_width > target_w or self.image_height > target_h:
-            fit_zoom = min(target_w / float(self.image_width),
-                           target_h / float(self.image_height))
-            self.zoom_level = max(0.05, min(1.0, fit_zoom))
-        elif self.image_width < 300 or self.image_height < 300:
-            self.zoom_level = max(saved_zoom, 1.0)
-        else:
-            self.zoom_level = max(0.1, min(saved_zoom, 1.0))
+    if self.image_width > target_w or self.image_height > target_h:
+      fit_zoom = min(
+          target_w / float(self.image_width),
+          target_h / float(self.image_height),
+      )
+      self.zoom_level = max(0.05, min(1.0, fit_zoom))
+    elif self.image_width < 300 or self.image_height < 300:
+      self.zoom_level = max(saved_zoom, 1.0)
+    else:
+      self.zoom_level = max(0.1, min(saved_zoom, 1.0))
 
-        self.min_zoom = 0.05
-        self.max_zoom = 10.0
-        self.zoom_factor = 1.08
+    self.min_zoom = 0.05
+    self.max_zoom = 10.0
+    self.zoom_factor = 1.08
 
-        self.save_folder = load_save_folder()
-        self.installed_apps = None
-        self.default_app_path, self.default_app_name = load_default_app()
+    self.save_folder = load_save_folder()
+    self.installed_apps = None
+    self.default_app_path, self.default_app_name = load_default_app()
 
-        self.tool_buttons = {}
+    self.tool_buttons = {}
 
-        def make_tool_button(tool_id, label, icon_name, fallback_icon):
-            if tool_id:
-                b = Gtk.ToggleButton()
-                b.connect("toggled", self.on_tool_toggled, tool_id)
-                self.tool_buttons[tool_id] = b
-            else:
-                b = Gtk.Button()
+    def make_tool_button(tool_id, label, custom_names, fallback_icon):
+      if tool_id:
+        b = Gtk.ToggleButton()
+        b.connect("toggled", self.on_tool_toggled, tool_id)
+        self.tool_buttons[tool_id] = b
+      else:
+        b = Gtk.Button()
 
-            b.set_tooltip_text(label)
-            b.set_size_request(self.TOOL_BTN_SIZE, self.TOOL_BTN_SIZE)
+      b.set_tooltip_text(label)
+      b.add_css_class("tool-button")
+      b.set_size_request(self.TOOL_BTN_SIZE, self.TOOL_BTN_SIZE)
 
-            img = load_tool_icon(icon_name, self.TOOL_ICON_SIZE)
-            if img is None:
-                img = Gtk.Image.new_from_icon_name(fallback_icon)
-                img.set_pixel_size(self.TOOL_ICON_SIZE)
-                img.set_size_request(self.TOOL_ICON_SIZE, self.TOOL_ICON_SIZE)
-            b.set_child(img)
-            return b
+      img = load_pixmap_icon(custom_names, self.TOOL_ICON_SIZE)
+      if img is None:
+        img = Gtk.Image.new_from_icon_name(fallback_icon)
+        img.set_pixel_size(self.TOOL_ICON_SIZE)
+      b.set_child(img)
+      return b
 
-        select_btn    = make_tool_button(Tool.SELECT,    "Auswählen",
-                                         "guideos-tool-select-symbolic",
-                                         "object-select-symbolic")
-        line_btn      = make_tool_button(Tool.LINE,      "Linie",
-                                         "guideos-tool-line-symbolic",
-                                         "tool-line-symbolic")
-        rect_btn      = make_tool_button(Tool.RECT,      "Rechteck",
-                                         "guideos-tool-rectangle-symbolic",
-                                         "tool-rectangle-symbolic")
-        ellipse_btn   = make_tool_button(Tool.ELLIPSE,   "Kreis",
-                                         "guideos-tool-ellipse-symbolic",
-                                         "tool-circle-symbolic")
-        arrow_btn     = make_tool_button(Tool.ARROW,     "Pfeil",
-                                         "guideos-tool-arrow-symbolic",
-                                         "arrow-right-symbolic")
-        text_btn      = make_tool_button(Tool.TEXT,      "Text",
-                                         "guideos-tool-text-symbolic",
-                                         "tool-text-symbolic")
-        marker_btn    = make_tool_button(Tool.MARKER,    "Marker",
-                                         "guideos-tool-marker-symbolic",
-                                         "marker-symbolic")
-        freehand_btn  = make_tool_button(Tool.FREEHAND,  "Freihand",
-                                         "guideos-tool-freehand-symbolic",
-                                         "draw-freehand-symbolic")
-        pixelate_btn  = make_tool_button(Tool.PIXELATE,  "Verpixeln",
-                                         "guideos-tool-pixelate-symbolic",
-                                         "image-filter-symbolic")
-        magnifier_btn = make_tool_button(Tool.MAGNIFIER, "Lupe",
-                                         "guideos-tool-magnifier-symbolic",
-                                         "zoom-in-symbolic")
+    select_btn = make_tool_button(
+        Tool.SELECT,
+        "Ausw\u00e4hlen",
+        ["Auswahl.png", "Auswahl"],
+        "edit-select-all-symbolic",
+    )
+    line_btn = make_tool_button(
+        Tool.LINE, "Linie", ["Linie.png", "Linie"], "draw-line-symbolic"
+    )
+    rect_btn = make_tool_button(
+        Tool.RECT,
+        "Rechteck",
+        ["Quadrat.png", "Quadrat", "Rechteck.png", "Rechteck"],
+        "checkbox-checked-symbolic",
+    )
+    ellipse_btn = make_tool_button(
+        Tool.ELLIPSE, "Kreis", ["Kreis.png", "Kreis"], "media-record-symbolic"
+    )
+    arrow_btn = make_tool_button(
+        Tool.ARROW, "Pfeil", ["Pfeil.png", "Pfeil"], "go-next-symbolic"
+    )
+    text_btn = make_tool_button(
+        Tool.TEXT, "Text", ["Text.png", "Text"], "font-x-generic-symbolic"
+    )
+    marker_btn = make_tool_button(
+        Tool.MARKER, "Marker", ["Marker.png", "Marker"], "marker-symbolic"
+    )
+    freehand_btn = make_tool_button(
+        Tool.FREEHAND,
+        "Freihand",
+        ["Freihand.png", "Freihand", "Malen.png", "Malen"],
+        "input-tablet-symbolic",
+    )
+    pixelate_btn = make_tool_button(
+        Tool.PIXELATE,
+        "Verpixeln",
+        ["Pixel.png", "Pixel"],
+        "image-x-generic-symbolic",
+    )
+    magnifier_btn = make_tool_button(
+        Tool.MAGNIFIER, "Lupe", ["Lupe.png", "Lupe"], "zoom-in-symbolic"
+    )
 
-        self.color_dialog = Gtk.ColorDialog()
-        self.color_dialog.set_with_alpha(True)
-        color_btn = Gtk.ColorDialogButton(dialog=self.color_dialog)
-        rgba = Gdk.RGBA()
-        rgba.red, rgba.green, rgba.blue, rgba.alpha = self.current_color
-        color_btn.set_rgba(rgba)
-        color_btn.set_tooltip_text("Farbe wählen")
-        color_btn.set_size_request(self.TOOL_BTN_SIZE, self.TOOL_BTN_SIZE)
-        color_btn.connect("notify::rgba", self.on_color_changed)
+    self.color_dialog = Gtk.ColorDialog()
+    self.color_dialog.set_with_alpha(True)
+    color_btn = Gtk.ColorDialogButton(dialog=self.color_dialog)
+    rgba = Gdk.RGBA()
+    rgba.red, rgba.green, rgba.blue, rgba.alpha = self.current_color
+    color_btn.set_rgba(rgba)
+    color_btn.set_tooltip_text("Farbe w\u00e4hlen")
+    color_btn.set_size_request(self.TOOL_BTN_SIZE, self.TOOL_BTN_SIZE)
+    color_btn.connect("notify::rgba", self.on_color_changed)
 
-        self.line_widths      = [1, 2, 3, 4, 5, 6, 8, 10]
-        self.font_sizes       = [12, 14, 16, 18, 20, 24, 28, 32, 36, 48]
-        self.magnifier_scales = [1.5, 2.0, 2.5, 3.0, 4.0, 5.0]
-        self.pixel_sizes      = [4, 6, 8, 10, 12, 16, 20, 24, 32]
-        self.zoom_percentages = [
-            5, 10, 20, 25, 33, 40, 50, 67, 75, 80, 90, 100, 125, 150,
-            200, 300, 400, 500, 750, 1000,
-        ]
+    self.line_widths = [1, 2, 3, 4, 5, 6, 8, 10]
+    self.font_sizes = [12, 14, 16, 18, 20, 24, 28, 32, 36, 48]
+    self.magnifier_scales = [1.5, 2.0, 2.5, 3.0, 4.0, 5.0]
+    self.pixel_sizes = [4, 6, 8, 10, 12, 16, 20, 24, 32]
 
-        linewidth_box = self._make_value_dropdown(
-            "Strichgröße", self.line_widths, "px",
-            on_change=self._on_line_width_selected,
-            initial=self.current_line_width)
-        textsize_box = self._make_value_dropdown(
-            "Schriftgröße", self.font_sizes, "pt",
-            on_change=lambda v: (setattr(self, "current_text_size", float(v)),
-                                 self._persist()),
-            initial=self.current_text_size)
-        magnifier_box = self._make_value_dropdown(
-            "Lupenvergrößerung", self.magnifier_scales, "×",
-            on_change=lambda v: (setattr(self, "magnifier_scale", float(v)),
-                                 self._persist()),
-            initial=self.magnifier_scale, fmt=":.1f")
-        pixelsize_box = self._make_value_dropdown(
-            "Pixelgröße", self.pixel_sizes, "px",
-            on_change=lambda v: (setattr(self, "pixel_size", int(v)),
-                                 self._persist()),
-            initial=self.pixel_size)
-        initial_zoom_percent = min(
-            self.zoom_percentages,
-            key=lambda percent: abs(percent / 100.0 - self.zoom_level))
-        zoom_box = self._make_value_dropdown(
-            "Skalierung", self.zoom_percentages, "%",
-            on_change=self._on_zoom_selected,
-            initial=initial_zoom_percent)
+    linewidth_box = self._make_value_dropdown(
+        "Strichgr\u00f6\u00dfe",
+        self.line_widths,
+        "px",
+        on_change=self._on_line_width_selected,
+        initial=self.current_line_width,
+    )
+    textsize_box = self._make_value_dropdown(
+        "Schriftgr\u00f6\u00dfe",
+        self.font_sizes,
+        "pt",
+        on_change=lambda v: (
+            setattr(self, "current_text_size", float(v)),
+            self._persist(),
+        ),
+        initial=self.current_text_size,
+    )
+    magnifier_box = self._make_value_dropdown(
+        "Lupenvergr\u00f6\u00dferung",
+        self.magnifier_scales,
+        "\u00d7",
+        on_change=lambda v: (
+            setattr(self, "magnifier_scale", float(v)),
+            self._persist(),
+        ),
+        initial=self.magnifier_scale,
+        fmt=":.1f",
+    )
+    pixelsize_box = self._make_value_dropdown(
+        "Pixelgr\u00f6\u00dfe",
+        self.pixel_sizes,
+        "px",
+        on_change=lambda v: (
+            setattr(self, "pixel_size", int(v)),
+            self._persist(),
+        ),
+        initial=self.pixel_size,
+    )
 
-        self.linewidth_dropdown = linewidth_box.get_last_child()
-        self.textsize_dropdown = textsize_box.get_last_child()
-        self.magnifier_dropdown = magnifier_box.get_last_child()
-        self.pixelsize_dropdown = pixelsize_box.get_last_child()
-        self.zoom_dropdown = zoom_box.get_last_child()
+    self.linewidth_dropdown = linewidth_box.get_last_child()
+    self.textsize_dropdown = textsize_box.get_last_child()
+    self.magnifier_dropdown = magnifier_box.get_last_child()
+    self.pixelsize_dropdown = pixelsize_box.get_last_child()
 
-        self.param_controls = {
-            "linewidth": (linewidth_box, self.linewidth_dropdown),
-            "textsize": (textsize_box, self.textsize_dropdown),
-            "magnifier": (magnifier_box, self.magnifier_dropdown),
-            "pixelsize": (pixelsize_box, self.pixelsize_dropdown),
-        }
+    self.param_controls = {
+        "linewidth": (linewidth_box, self.linewidth_dropdown),
+        "textsize": (textsize_box, self.textsize_dropdown),
+        "magnifier": (magnifier_box, self.magnifier_dropdown),
+        "pixelsize": (pixelsize_box, self.pixelsize_dropdown),
+    }
 
-        undo_btn = make_tool_button(None, "Rückgängig",
-                                    "guideos-tool-undo-symbolic",
-                                    "edit-undo-symbolic")
-        undo_btn.connect("clicked", self.on_undo_clicked)
+    undo_btn = make_tool_button(
+        None,
+        "R\u00fcckg\u00e4ngig",
+        ["zurueck.png", "zurueck", "undo.png"],
+        "edit-undo-symbolic",
+    )
+    undo_btn.connect("clicked", self.on_undo_clicked)
 
-        redo_btn = make_tool_button(None, "Wiederholen",
-                                    "guideos-tool-redo-symbolic",
-                                    "edit-redo-symbolic")
-        redo_btn.connect("clicked", self.on_redo_clicked)
+    redo_btn = make_tool_button(
+        None, "Wiederholen", ["vor.png", "vor", "redo.png"], "edit-redo-symbolic"
+    )
+    redo_btn.connect("clicked", self.on_redo_clicked)
 
-        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        toolbar.set_margin_top(6); toolbar.set_margin_bottom(6)
-        toolbar.set_margin_start(8); toolbar.set_margin_end(8)
-        toolbar.set_halign(Gtk.Align.CENTER)
+    toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    toolbar.set_margin_top(6)
+    toolbar.set_margin_bottom(6)
+    toolbar.set_margin_start(8)
+    toolbar.set_margin_end(8)
+    toolbar.set_halign(Gtk.Align.CENTER)
 
-        for w in [select_btn, line_btn, rect_btn, ellipse_btn, arrow_btn,
-                  text_btn, marker_btn, freehand_btn, pixelate_btn,
-                  magnifier_btn]:
-            toolbar.append(w)
+    for w in [
+        select_btn,
+        line_btn,
+        rect_btn,
+        ellipse_btn,
+        arrow_btn,
+        text_btn,
+        marker_btn,
+        freehand_btn,
+        pixelate_btn,
+        magnifier_btn,
+    ]:
+      toolbar.append(w)
 
-        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
-        toolbar.append(color_btn)
+    toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+    toolbar.append(color_btn)
 
-        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
-        toolbar.append(undo_btn)
-        toolbar.append(redo_btn)
+    toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+    toolbar.append(undo_btn)
+    toolbar.append(redo_btn)
 
-        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
-        toolbar.append(linewidth_box)
-        toolbar.append(textsize_box)
-        toolbar.append(magnifier_box)
-        toolbar.append(pixelsize_box)
-        toolbar.append(zoom_box)
+    toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+    toolbar.append(linewidth_box)
+    toolbar.append(textsize_box)
+    toolbar.append(magnifier_box)
+    toolbar.append(pixelsize_box)
 
-        header = Adw.HeaderBar()
+    header = Adw.HeaderBar()
 
-        back_btn = Gtk.Button.new_with_label("← Zurück")
-        back_btn.set_tooltip_text("Zurück zur Auswahl")
-        back_btn.connect("clicked", self._on_back_clicked)
-        header.pack_start(back_btn)
+    back_btn = Gtk.Button.new_with_label("\u2190 Zur\u00fcck")
+    back_btn.set_tooltip_text("Zur\u00fcck zur Auswahl")
+    back_btn.connect("clicked", self._on_back_clicked)
+    header.pack_start(back_btn)
 
-        menu = Gio.Menu()
-        menu.append("Ordner festlegen…", "win.set-folder")
-        menu.append("Info", "win.info")
-        menu_btn = Gtk.MenuButton()
-        menu_btn.set_icon_name("open-menu-symbolic")
-        menu_btn.set_menu_model(menu)
-        header.pack_start(menu_btn)
+    menu = Gio.Menu()
+    menu.append("Ordner festlegen\u2026", "win.set-folder")
+    menu.append("Info", "win.info")
+    menu_btn = Gtk.MenuButton()
+    menu_btn.set_icon_name("open-menu-symbolic")
+    menu_btn.set_menu_model(menu)
+    header.pack_start(menu_btn)
 
-        act_folder = Gio.SimpleAction.new("set-folder", None)
-        act_folder.connect("activate", lambda a, p: self.on_set_folder())
-        self.add_action(act_folder)
+    act_folder = Gio.SimpleAction.new("set-folder", None)
+    act_folder.connect("activate", lambda a, p: self.on_set_folder())
+    self.add_action(act_folder)
 
-        act_info = Gio.SimpleAction.new("info", None)
-        act_info.connect("activate", lambda a, p: self.on_info())
-        self.add_action(act_info)
+    act_info = Gio.SimpleAction.new("info", None)
+    act_info.connect("activate", lambda a, p: self.on_info())
+    self.add_action(act_info)
 
-        save_btn = Gtk.Button.new_with_label("Speichern")
-        save_btn.add_css_class("suggested-action")
-        save_btn.connect("clicked", self.on_save_clicked)
-        header.pack_end(save_btn)
+    save_btn = Gtk.Button.new_with_label("Speichern")
+    save_btn.add_css_class("suggested-action")
+    save_btn.connect("clicked", self.on_save_clicked)
+    header.pack_end(save_btn)
 
-        clipboard_btn = Gtk.Button.new_with_label("Zwischenablage")
-        clipboard_btn.connect("clicked", self.on_clipboard_clicked)
-        header.pack_end(clipboard_btn)
+    clipboard_btn = Gtk.Button.new_with_label("Zwischenablage")
+    clipboard_btn.connect("clicked", self.on_clipboard_clicked)
+    header.pack_end(clipboard_btn)
 
-        open_with_btn = Gtk.Button.new_with_label("Öffnen mit…")
-        open_with_btn.connect("clicked", self.on_open_with_clicked)
-        header.pack_end(open_with_btn)
+    open_with_btn = Gtk.Button.new_with_label("\u00d6ffnen mit\u2026")
+    open_with_btn.connect("clicked", self.on_open_with_clicked)
+    header.pack_end(open_with_btn)
 
-        self.drawing_area = Gtk.DrawingArea()
-        self.drawing_area.set_draw_func(self.on_draw, None)
-        self.drawing_area.set_size_request(
-            max(1, int(self.image_width * self.zoom_level)),
-            max(1, int(self.image_height * self.zoom_level)))
+    self.drawing_area = Gtk.DrawingArea()
+    self.drawing_area.set_draw_func(self.on_draw, None)
+    self.drawing_area.set_size_request(
+        max(1, int(self.image_width * self.zoom_level)),
+        max(1, int(self.image_height * self.zoom_level)),
+    )
 
-        click = Gtk.GestureClick()
-        click.set_button(1)
-        click.connect("pressed", self.on_press)
-        click.connect("released", self.on_release)
-        self.drawing_area.add_controller(click)
+    click = Gtk.GestureClick()
+    click.set_button(1)
+    click.connect("pressed", self.on_press)
+    click.connect("released", self.on_release)
+    self.drawing_area.add_controller(click)
 
-        motion = Gtk.EventControllerMotion()
-        motion.connect("motion", self.on_motion)
-        self.drawing_area.add_controller(motion)
+    motion = Gtk.EventControllerMotion()
+    motion.connect("motion", self.on_motion)
+    self.drawing_area.add_controller(motion)
 
-        key = Gtk.EventControllerKey()
-        key.connect("key-pressed", self.on_key_pressed)
-        self.add_controller(key)
+    key = Gtk.EventControllerKey()
+    key.connect("key-pressed", self.on_key_pressed)
+    self.add_controller(key)
 
-        scroll = Gtk.EventControllerScroll()
-        scroll.set_flags(Gtk.EventControllerScrollFlags.BOTH_AXES)
-        scroll.connect("scroll", self.on_scroll)
-        self.drawing_area.add_controller(scroll)
+    scroll = Gtk.EventControllerScroll()
+    scroll.set_flags(Gtk.EventControllerScrollFlags.BOTH_AXES)
+    scroll.connect("scroll", self.on_scroll)
+    self.drawing_area.add_controller(scroll)
 
-        canvas_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        canvas_box.append(self.drawing_area)
-        canvas_box.set_halign(Gtk.Align.CENTER)
-        canvas_box.set_valign(Gtk.Align.CENTER)
-        canvas_box.set_hexpand(True)
-        canvas_box.set_vexpand(True)
+    canvas_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    canvas_box.append(self.drawing_area)
+    canvas_box.set_halign(Gtk.Align.CENTER)
+    canvas_box.set_valign(Gtk.Align.CENTER)
+    canvas_box.set_hexpand(True)
+    canvas_box.set_vexpand(True)
 
-        scroll_win = Gtk.ScrolledWindow()
-        scroll_win.set_child(canvas_box)
-        scroll_win.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
-        scroll_win.set_vexpand(True); scroll_win.set_hexpand(True)
+    scroll_win = Gtk.ScrolledWindow()
+    scroll_win.set_child(canvas_box)
+    scroll_win.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+    scroll_win.set_vexpand(True)
+    scroll_win.set_hexpand(True)
 
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        outer.append(header)
-        outer.append(scroll_win)
-        outer.append(toolbar)
-        self.set_content(outer)
+    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    outer.append(header)
+    outer.append(scroll_win)
+    outer.append(toolbar)
+    self.set_content(outer)
 
-        _apply_css(
-            """
+    _apply_css(
+        """
+            .tool-button { border-radius: 8px; padding: 0; }
+
             .destructive-quit-btn {
                 background-color: #c62828;
                 color: #ffffff;
@@ -1381,786 +1537,841 @@ class EditorWindow(Adw.ApplicationWindow):
                 outline: 1px solid alpha(@accent_color, 0.65);
             }
             """,
-            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+        Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+    )
+
+    self.update_zoom()
+    self._update_active_tool_controls()
+
+  def _on_back_clicked(self, _btn):
+    self._returning_to_start = True
+
+    if callable(self._on_back_callback):
+      self._on_back_callback()
+
+    self.hide()
+
+    GLib.idle_add(lambda: (self.close(), False)[1])
+
+  def _on_window_close_request(self, _win):
+    if self._returning_to_start:
+      return False
+    app = self.get_application()
+    if app is None:
+      return False
+    start_win = getattr(app, "start_window", None)
+    if start_win is None:
+      app.quit()
+    return False
+
+  def _find_value_index(self, values, target):
+    if isinstance(target, float) and any(isinstance(x, float) for x in values):
+      return next(
+          i
+          for i, x in enumerate(values)
+          if abs(float(x) - float(target)) < 0.01
+      )
+    if all(isinstance(x, int) for x in values):
+      return values.index(int(target))
+    return next(
+        i for i, x in enumerate(values) if abs(float(x) - float(target)) < 0.01
+    )
+
+  def _set_dropdown_value(self, dropdown, values, value):
+    self._syncing_dropdowns = True
+    try:
+      idx = self._find_value_index(values, value)
+      dropdown.set_selected(idx)
+    except (ValueError, StopIteration):
+      dropdown.set_selected(0)
+    finally:
+      self._syncing_dropdowns = False
+
+  def _on_line_width_selected(self, value):
+    if self._syncing_dropdowns:
+      return
+    w = float(value)
+    self.current_line_width = w
+    if self.current_tool in LINE_WIDTH_TOOLS:
+      self.tool_line_widths[self.current_tool] = w
+    self._persist()
+
+  def _get_control_key_for_tool(self, tool_id):
+    if tool_id in LINE_WIDTH_TOOLS:
+      return "linewidth"
+    if tool_id == Tool.TEXT:
+      return "textsize"
+    if tool_id == Tool.MAGNIFIER:
+      return "magnifier"
+    if tool_id == Tool.PIXELATE:
+      return "pixelsize"
+    return None
+
+  def _update_active_tool_controls(self):
+    if self.current_tool in LINE_WIDTH_TOOLS:
+      tool_width = float(
+          self.tool_line_widths.get(self.current_tool, self.current_line_width)
+      )
+      self.current_line_width = tool_width
+      self._set_dropdown_value(
+          self.linewidth_dropdown, self.line_widths, tool_width
+      )
+
+    active_key = self._get_control_key_for_tool(self.current_tool)
+    for key, (box, dropdown) in self.param_controls.items():
+      is_active = key == active_key
+      dropdown.set_sensitive(is_active)
+      box.set_opacity(1.0 if is_active else 0.5)
+      if is_active:
+        box.add_css_class("param-box-active")
+      else:
+        box.remove_css_class("param-box-active")
+
+  def _make_value_dropdown(
+      self, title, values, unit, on_change=None, initial=None, fmt=None
+  ):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    box.set_valign(Gtk.Align.CENTER)
+
+    label = Gtk.Label()
+    label.set_markup(f"<b>{title}</b>")
+    label.add_css_class("value-label")
+    label.set_halign(Gtk.Align.CENTER)
+
+    options = []
+    for v in values:
+      if fmt == ":.1f":
+        options.append(f"{v:.1f} {unit}")
+      else:
+        options.append(f"{v} {unit}")
+
+    model = Gtk.StringList.new(options)
+    dropdown = Gtk.DropDown.new(model, None)
+    dropdown.add_css_class("value-dropdown")
+    dropdown.set_size_request(90, -1)
+
+    if initial is not None:
+      try:
+        idx = self._find_value_index(values, initial)
+        dropdown.set_selected(idx)
+      except (ValueError, StopIteration):
+        dropdown.set_selected(0)
+
+    def _on_selected(dd, _pspec):
+      if self._syncing_dropdowns:
+        return
+      i = dd.get_selected()
+      if 0 <= i < len(values):
+        if on_change:
+          on_change(values[i])
+
+    dropdown.connect("notify::selected", _on_selected)
+
+    box.append(label)
+    box.append(dropdown)
+    return box
+
+  def on_quit_clicked(self, btn):
+    app = self.get_application()
+    if app:
+      app.quit()
+
+  def _persist(self):
+    try:
+      save_tool_settings({
+          "color": self.current_color,
+          "line_width": self.current_line_width,
+          "tool_line_widths": self.tool_line_widths,
+          "text_size": self.current_text_size,
+          "magnifier_scale": self.magnifier_scale,
+          "pixel_size": self.pixel_size,
+          "zoom_level": self.zoom_level,
+      })
+    except Exception as e:
+      print(f"Konnte Einstellungen nicht speichern: {e}")
+
+  def on_tool_toggled(self, btn, tool_id):
+    if self._syncing_tools:
+      return
+    self._syncing_tools = True
+    try:
+      if btn.get_active():
+        self.current_tool = tool_id
+        for other_id, other_btn in self.tool_buttons.items():
+          if other_id != tool_id and other_btn.get_active():
+            other_btn.set_active(False)
+      else:
+        if self.current_tool == tool_id:
+          self.current_tool = None
+    finally:
+      self._syncing_tools = False
+
+    if self.current_tool != Tool.SELECT:
+      self.selected_shape = None
+      self.moving_shape = False
+    self._update_active_tool_controls()
+    self.drawing_area.queue_draw()
+
+  def on_color_changed(self, btn, _pspec):
+    c = btn.get_rgba()
+    self.current_color = (c.red, c.green, c.blue, c.alpha)
+    self._persist()
+
+  def on_press(self, gesture, n_press, x, y):
+    if self.current_tool == Tool.SELECT:
+      ix, iy = self.screen_to_image_coords(x, y)
+      hit = self._hit_test(ix, iy)
+      self.selected_shape = hit
+      if hit is not None:
+        self.moving_shape = True
+        self.move_last_x = ix
+        self.move_last_y = iy
+      self.drawing_area.queue_draw()
+      return
+
+    if self.current_tool == Tool.TEXT:
+      ix, iy = self.screen_to_image_coords(x, y)
+      TextInputDialog.show(self, lambda txt: self._add_text(ix, iy, txt))
+      return
+
+    if self.current_tool is None:
+      return
+
+    self.drawing = True
+    self.start_x = x
+    self.start_y = y
+    self.current_x = x
+    self.current_y = y
+    if self.current_tool == Tool.FREEHAND:
+      ix, iy = self.screen_to_image_coords(x, y)
+      self.freehand_points = [(ix, iy)]
+    self.drawing_area.queue_draw()
+
+  def on_motion(self, ctrl, x, y):
+    if self.moving_shape and self.selected_shape is not None:
+      ix, iy = self.screen_to_image_coords(x, y)
+      dx = ix - self.move_last_x
+      dy = iy - self.move_last_y
+      self._move_shape(self.selected_shape, dx, dy)
+      self.move_last_x = ix
+      self.move_last_y = iy
+      self.drawing_area.queue_draw()
+      return
+
+    if not self.drawing:
+      return
+    self.current_x = x
+    self.current_y = y
+    if self.current_tool == Tool.FREEHAND:
+      ix, iy = self.screen_to_image_coords(x, y)
+      self.freehand_points.append((ix, iy))
+    self.drawing_area.queue_draw()
+
+  def on_release(self, gesture, n_press, x, y):
+    if self.moving_shape:
+      self.moving_shape = False
+      self.drawing_area.queue_draw()
+      return
+
+    if not self.drawing:
+      return
+    self.drawing = False
+
+    if self.current_tool == Tool.MAGNIFIER:
+      self.drawing_area.queue_draw()
+      return
+
+    if self.current_tool == Tool.FREEHAND:
+      if len(self.freehand_points) > 1:
+        shape = self._make_shape(
+            Tool.FREEHAND,
+            self.freehand_points[0][0],
+            self.freehand_points[0][1],
+            self.freehand_points[-1][0],
+            self.freehand_points[-1][1],
+            points=list(self.freehand_points),
         )
-
-        self.update_zoom()
-        self._update_active_tool_controls()
-
-    def _on_back_clicked(self, _btn):
-        self._returning_to_start = True
-
-        if callable(self._on_back_callback):
-            self._on_back_callback()
-
-        self.hide()
-
-        GLib.idle_add(
-            lambda: (self.close(), False)[1]
-        )
-
-    def _on_window_close_request(self, _win):
-        if self._returning_to_start:
-            return False
-        app = self.get_application()
-        if app is None:
-            return False
-        start_win = getattr(app, "start_window", None)
-        if start_win is None:
-            app.quit()
-        return False
-
-    def _find_value_index(self, values, target):
-        if isinstance(target, float) and any(isinstance(x, float) for x in values):
-            return next(i for i, x in enumerate(values)
-                        if abs(float(x) - float(target)) < 0.01)
-        if all(isinstance(x, int) for x in values):
-            return values.index(int(target))
-        return next(i for i, x in enumerate(values)
-                    if abs(float(x) - float(target)) < 0.01)
-
-    def _set_dropdown_value(self, dropdown, values, value):
-        self._syncing_dropdowns = True
-        try:
-            idx = self._find_value_index(values, value)
-            dropdown.set_selected(idx)
-        except (ValueError, StopIteration):
-            dropdown.set_selected(0)
-        finally:
-            self._syncing_dropdowns = False
-
-    def _on_line_width_selected(self, value):
-        if self._syncing_dropdowns:
-            return
-        w = float(value)
-        self.current_line_width = w
-        if self.current_tool in LINE_WIDTH_TOOLS:
-            self.tool_line_widths[self.current_tool] = w
-        self._persist()
-
-    def _get_control_key_for_tool(self, tool_id):
-        if tool_id in LINE_WIDTH_TOOLS:
-            return "linewidth"
-        if tool_id == Tool.TEXT:
-            return "textsize"
-        if tool_id == Tool.MAGNIFIER:
-            return "magnifier"
-        if tool_id == Tool.PIXELATE:
-            return "pixelsize"
-        return None
-
-    def _update_active_tool_controls(self):
-        if self.current_tool in LINE_WIDTH_TOOLS:
-            tool_width = float(
-                self.tool_line_widths.get(self.current_tool, self.current_line_width)
-            )
-            self.current_line_width = tool_width
-            self._set_dropdown_value(self.linewidth_dropdown, self.line_widths, tool_width)
-
-        active_key = self._get_control_key_for_tool(self.current_tool)
-        for key, (box, dropdown) in self.param_controls.items():
-            is_active = (key == active_key)
-            dropdown.set_sensitive(is_active)
-            box.set_opacity(1.0 if is_active else 0.5)
-            if is_active:
-                box.add_css_class("param-box-active")
-            else:
-                box.remove_css_class("param-box-active")
-
-    def _make_value_dropdown(self, title, values, unit, on_change=None,
-                             initial=None, fmt=None):
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        box.set_valign(Gtk.Align.CENTER)
-
-        label = Gtk.Label()
-        label.set_markup(f"<b>{title}</b>")
-        label.add_css_class("value-label")
-        label.set_halign(Gtk.Align.CENTER)
-
-        options = []
-        for v in values:
-            if fmt == ":.1f":
-                options.append(f"{v:.1f} {unit}")
-            else:
-                options.append(f"{v} {unit}")
-
-        model = Gtk.StringList.new(options)
-        dropdown = Gtk.DropDown.new(model, None)
-        dropdown.add_css_class("value-dropdown")
-        dropdown.set_size_request(90, -1)
-
-        if initial is not None:
-            try:
-                idx = self._find_value_index(values, initial)
-                dropdown.set_selected(idx)
-            except (ValueError, StopIteration):
-                dropdown.set_selected(0)
-
-        def _on_selected(dd, _pspec):
-            if self._syncing_dropdowns:
-                return
-            i = dd.get_selected()
-            if 0 <= i < len(values):
-                if on_change:
-                    on_change(values[i])
-
-        dropdown.connect("notify::selected", _on_selected)
-
-        box.append(label)
-        box.append(dropdown)
-        return box
-
-    def on_quit_clicked(self, btn):
-        app = self.get_application()
-        if app:
-            app.quit()
-
-    def _persist(self):
-        try:
-            save_tool_settings({
-                "color":            self.current_color,
-                "line_width":       self.current_line_width,
-                "tool_line_widths": self.tool_line_widths,
-                "text_size":        self.current_text_size,
-                "magnifier_scale":  self.magnifier_scale,
-                "pixel_size":       self.pixel_size,
-                "zoom_level":       self.zoom_level,
-            })
-        except Exception as e:
-            print(f"Konnte Einstellungen nicht speichern: {e}")
-
-    def on_tool_toggled(self, btn, tool_id):
-        if self._syncing_tools:
-            return
-        self._syncing_tools = True
-        try:
-            if btn.get_active():
-                self.current_tool = tool_id
-                for other_id, other_btn in self.tool_buttons.items():
-                    if other_id != tool_id and other_btn.get_active():
-                        other_btn.set_active(False)
-            else:
-                if self.current_tool == tool_id:
-                    self.current_tool = None
-        finally:
-            self._syncing_tools = False
-
-        if self.current_tool != Tool.SELECT:
-            self.selected_shape = None
-            self.moving_shape = False
-        self._update_active_tool_controls()
-        self.drawing_area.queue_draw()
-
-    def on_color_changed(self, btn, _pspec):
-        c = btn.get_rgba()
-        self.current_color = (c.red, c.green, c.blue, c.alpha)
-        self._persist()
-
-    def on_press(self, gesture, n_press, x, y):
-        if self.current_tool == Tool.SELECT:
-            ix, iy = self.screen_to_image_coords(x, y)
-            hit = self._hit_test(ix, iy)
-            self.selected_shape = hit
-            if hit is not None:
-                self.moving_shape = True
-                self.move_last_x = ix; self.move_last_y = iy
-            self.drawing_area.queue_draw()
-            return
-
-        if self.current_tool == Tool.TEXT:
-            ix, iy = self.screen_to_image_coords(x, y)
-            TextInputDialog.show(self, lambda txt: self._add_text(ix, iy, txt))
-            return
-
-        if self.current_tool is None:
-            return
-
-        self.drawing = True
-        self.start_x = x; self.start_y = y
-        self.current_x = x; self.current_y = y
-        if self.current_tool == Tool.FREEHAND:
-            ix, iy = self.screen_to_image_coords(x, y)
-            self.freehand_points = [(ix, iy)]
-        self.drawing_area.queue_draw()
-
-    def on_motion(self, ctrl, x, y):
-        if self.moving_shape and self.selected_shape is not None:
-            ix, iy = self.screen_to_image_coords(x, y)
-            dx = ix - self.move_last_x; dy = iy - self.move_last_y
-            self._move_shape(self.selected_shape, dx, dy)
-            self.move_last_x = ix; self.move_last_y = iy
-            self.drawing_area.queue_draw()
-            return
-
-        if not self.drawing:
-            return
-        self.current_x = x; self.current_y = y
-        if self.current_tool == Tool.FREEHAND:
-            ix, iy = self.screen_to_image_coords(x, y)
-            self.freehand_points.append((ix, iy))
-        self.drawing_area.queue_draw()
-
-    def on_release(self, gesture, n_press, x, y):
-        if self.moving_shape:
-            self.moving_shape = False
-            self.drawing_area.queue_draw()
-            return
-
-        if not self.drawing:
-            return
-        self.drawing = False
-
-        if self.current_tool == Tool.MAGNIFIER:
-            self.drawing_area.queue_draw()
-            return
-
-        if self.current_tool == Tool.FREEHAND:
-            if len(self.freehand_points) > 1:
-                shape = self._make_shape(
-                    Tool.FREEHAND,
-                    self.freehand_points[0][0], self.freehand_points[0][1],
-                    self.freehand_points[-1][0], self.freehand_points[-1][1],
-                    points=list(self.freehand_points))
-                self.shapes.append(shape)
-                self.undo_stack.append(shape)
-                self.redo_stack.clear()
-            self.freehand_points = []
-        elif self.current_tool == Tool.PIXELATE:
-            sx, sy = self.screen_to_image_coords(self.start_x, self.start_y)
-            cx, cy = self.screen_to_image_coords(x, y)
-            if abs(cx - sx) > 4 and abs(cy - sy) > 4:
-                shape = self._make_shape(Tool.PIXELATE, sx, sy, cx, cy,
-                                         pixel_size=self.pixel_size)
-                self.shapes.append(shape)
-                self.undo_stack.append(shape)
-                self.redo_stack.clear()
-        else:
-            sx, sy = self.screen_to_image_coords(self.start_x, self.start_y)
-            cx, cy = self.screen_to_image_coords(x, y)
-            shape = self._make_shape(self.current_tool, sx, sy, cx, cy)
-            self.shapes.append(shape)
-            self.undo_stack.append(shape)
-            self.redo_stack.clear()
-
-        self.drawing_area.queue_draw()
-
-    def on_key_pressed(self, ctrl, keyval, keycode, state):
-        keyname = Gdk.keyval_name(keyval)
-        if keyname in ("Delete", "KP_Delete", "BackSpace"):
-            if self.selected_shape is not None:
-                try:
-                    self.shapes.remove(self.selected_shape)
-                except ValueError:
-                    pass
-                self.selected_shape = None
-                self.moving_shape = False
-                self.drawing_area.queue_draw()
-                return True
-        if keyname == "Escape":
-            if self.selected_shape is not None:
-                self.selected_shape = None
-                self.moving_shape = False
-                self.drawing_area.queue_draw()
-                return True
-        return False
-
-    def on_scroll(self, ctrl, dx, dy):
-        state = ctrl.get_current_event_state()
-        if not (state & Gdk.ModifierType.CONTROL_MASK):
-            return False
-        if dy < 0:
-            self.zoom_level = min(self.max_zoom,
-                                  self.zoom_level * self.zoom_factor)
-        elif dy > 0:
-            self.zoom_level = max(self.min_zoom,
-                                  self.zoom_level / self.zoom_factor)
-        self.update_zoom()
-        self._persist()
-        return True
-
-    def _on_zoom_selected(self, percentage):
-        if self._syncing_dropdowns:
-            return
-        self.zoom_level = float(percentage) / 100.0
-        self.update_zoom()
-        self._persist()
-
-    def update_zoom(self):
-        w = max(1, int(self.image_width  * self.zoom_level))
-        h = max(1, int(self.image_height * self.zoom_level))
-        self.drawing_area.set_size_request(w, h)
-        self.drawing_area.queue_draw()
-        self.set_title(
-            f"GuideOS Bildschirmfoto-Editor ({int(self.zoom_level*100)}%)")
-        selected_percent = min(
-            self.zoom_percentages,
-            key=lambda percent: abs(percent / 100.0 - self.zoom_level))
-        self._set_dropdown_value(
-            self.zoom_dropdown, self.zoom_percentages, selected_percent)
-
-    def screen_to_image_coords(self, sx, sy):
-        ix = max(0, min(sx / self.zoom_level, self.image_width))
-        iy = max(0, min(sy / self.zoom_level, self.image_height))
-        return ix, iy
-
-    def _shape_bbox(self, s):
-        if s["type"] == Tool.TEXT:
-            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
-            cr = cairo.Context(surface)
-            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL,
-                                cairo.FONT_WEIGHT_NORMAL)
-            cr.set_font_size(s.get("text_size", 24))
-            ext = cr.text_extents(s.get("text") or "")
-            x1 = s["x1"] + ext.x_bearing
-            y1 = s["y1"] + ext.y_bearing
-            return (x1, y1, x1 + ext.width, y1 + ext.height)
-        if s["type"] == Tool.FREEHAND:
-            pts = s.get("points") or []
-            if not pts:
-                return (0, 0, 0, 0)
-            xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
-            return (min(xs), min(ys), max(xs), max(ys))
-        x1, y1, x2, y2 = s["x1"], s["y1"], s["x2"], s["y2"]
-        return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
-
-    def _hit_test(self, ix, iy):
-        tol = 8 / max(self.zoom_level, 0.1)
-        for s in reversed(self.shapes):
-            bx1, by1, bx2, by2 = self._shape_bbox(s)
-            if (bx1 - tol <= ix <= bx2 + tol and
-                    by1 - tol <= iy <= by2 + tol):
-                return s
-        return None
-
-    def _move_shape(self, s, dx, dy):
-        s["x1"] += dx; s["y1"] += dy
-        s["x2"] += dx; s["y2"] += dy
-        if s["type"] == Tool.FREEHAND and s.get("points"):
-            s["points"] = [(p[0] + dx, p[1] + dy) for p in s["points"]]
-
-    def on_draw(self, area, cr, width, height, user_data):
-        cr.new_path()
-        cr.scale(self.zoom_level, self.zoom_level)
-        cr.set_source_surface(self.background_surface, 0, 0)
-        cr.paint()
-
-        for s in self.shapes:
-            cr.new_path()
-            self.draw_shape(cr, s)
-
-        if self.drawing:
-            cr.new_path()
-            if self.current_tool == Tool.FREEHAND:
-                if len(self.freehand_points) > 1:
-                    self.draw_freehand_points(cr, self.freehand_points,
-                                              self.current_color,
-                                              self.current_line_width)
-            elif self.current_tool == Tool.PIXELATE:
-                sx, sy = self.screen_to_image_coords(self.start_x, self.start_y)
-                cx, cy = self.screen_to_image_coords(self.current_x,
-                                                     self.current_y)
-                x = min(sx, cx); y = min(sy, cy)
-                w = abs(cx - sx); h = abs(cy - sy)
-                cr.set_source_rgba(1, 0.5, 0, 0.6)
-                cr.set_line_width(2 / self.zoom_level)
-                cr.set_dash([6 / self.zoom_level, 3 / self.zoom_level], 0)
-                cr.rectangle(x, y, w, h); cr.stroke()
-                cr.set_dash([], 0)
-            elif self.current_tool == Tool.MAGNIFIER:
-                sx, sy = self.screen_to_image_coords(self.start_x, self.start_y)
-                cx, cy = self.screen_to_image_coords(self.current_x,
-                                                     self.current_y)
-                self.draw_magnifier(cr, sx, sy, cx, cy)
-            elif self.current_tool not in (None, Tool.TEXT, Tool.SELECT):
-                sx, sy = self.screen_to_image_coords(self.start_x, self.start_y)
-                cx, cy = self.screen_to_image_coords(self.current_x,
-                                                     self.current_y)
-                temp = self._make_shape(self.current_tool, sx, sy, cx, cy)
-                self.draw_shape(cr, temp)
-
-        if self.selected_shape is not None:
-            cr.new_path()
-            bx1, by1, bx2, by2 = self._shape_bbox(self.selected_shape)
-            cr.save()
-            r, g, b = X11_BLUE_RGB
-            cr.set_source_rgba(r, g, b, 0.95)
-            cr.set_line_width(2 / self.zoom_level)
-            dash = max(2, 6 / self.zoom_level)
-            cr.set_dash([dash, dash * 0.6], 0)
-            pad = 4 / self.zoom_level
-            cr.rectangle(bx1 - pad, by1 - pad,
-                         (bx2 - bx1) + 2 * pad,
-                         (by2 - by1) + 2 * pad)
-            cr.stroke()
-            cr.restore()
-
-        cr.new_path()
-
-    def _pixbuf_to_surface(self, pixbuf):
-        w = pixbuf.get_width(); h = pixbuf.get_height()
-        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
-        cr = cairo.Context(surface)
-        Gdk.cairo_set_source_pixbuf(cr, pixbuf, 0, 0)
-        cr.paint()
-        return surface
-
-    def _make_shape(self, tool, x1, y1, x2, y2, text=None, points=None,
-                    pixel_size=None):
-        width = (
-            float(self.tool_line_widths.get(tool, self.current_line_width))
-            if tool in LINE_WIDTH_TOOLS
-            else float(self.current_line_width)
-        )
-        return {
-            "type": tool,
-            "x1": x1, "y1": y1, "x2": x2, "y2": y2,
-            "color": self.current_color,
-            "width": width,
-            "text": text,
-            "text_size": self.current_text_size,
-            "points": points,
-            "pixel_size": pixel_size if pixel_size is not None
-                          else self.pixel_size,
-        }
-
-    def draw_shape(self, cr, s):
-        cr.set_source_rgba(*s["color"])
-        if s["type"] == Tool.PIXELATE:
-            self.draw_pixelate(cr, s)
-        elif s["type"] == Tool.FREEHAND:
-            pts = s.get("points", [])
-            if len(pts) > 1:
-                self.draw_freehand_points(cr, pts, s["color"], s["width"])
-        elif s["type"] == Tool.MARKER:
-            cr.save()
-            cr.set_operator(cairo.OPERATOR_OVER)
-            cr.set_line_width(s["width"] * 3)
-            cr.set_line_cap(cairo.LINE_CAP_ROUND)
-            cr.set_line_join(cairo.LINE_JOIN_ROUND)
-            r, g, b, _ = s["color"]
-            cr.set_source_rgba(r, g, b, 0.40)
-            cr.move_to(s["x1"], s["y1"]); cr.line_to(s["x2"], s["y2"])
-            cr.stroke()
-            cr.restore()
-        elif s["type"] == Tool.LINE:
-            cr.set_line_width(s["width"])
-            cr.move_to(s["x1"], s["y1"]); cr.line_to(s["x2"], s["y2"])
-            cr.stroke()
-        elif s["type"] == Tool.RECT:
-            cr.set_line_width(s["width"])
-            x = min(s["x1"], s["x2"]); y = min(s["y1"], s["y2"])
-            w = abs(s["x2"] - s["x1"]); h = abs(s["y2"] - s["y1"])
-            cr.rectangle(x, y, w, h); cr.stroke()
-        elif s["type"] == Tool.ELLIPSE:
-            cr.set_line_width(s["width"])
-            x = (s["x1"] + s["x2"]) / 2; y = (s["y1"] + s["y2"]) / 2
-            rx = abs(s["x2"] - s["x1"]) / 2; ry = abs(s["y2"] - s["y1"]) / 2
-            if rx > 0 and ry > 0:
-                cr.save(); cr.translate(x, y); cr.scale(rx, ry)
-                cr.arc(0, 0, 1, 0, 2 * math.pi); cr.restore(); cr.stroke()
-        elif s["type"] == Tool.ARROW:
-            cr.set_line_width(s["width"])
-            self.draw_arrow(cr, s["x1"], s["y1"], s["x2"], s["y2"], s["width"])
-        elif s["type"] == Tool.TEXT and s["text"]:
-            cr.set_line_width(s["width"])
-            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL,
-                                cairo.FONT_WEIGHT_NORMAL)
-            cr.set_font_size(s["text_size"])
-            cr.move_to(s["x1"], s["y1"])
-            cr.show_text(s["text"])
-        cr.new_path()
-
-    def draw_arrow(self, cr, x1, y1, x2, y2, line_width=None):
-        lw = float(self.current_line_width if line_width is None else line_width)
-        cr.move_to(x1, y1); cr.line_to(x2, y2); cr.stroke()
-        angle = math.atan2(y2 - y1, x2 - x1)
-        length = 12 + lw
-        for da in (math.pi / 6, -math.pi / 6):
-            a = angle + da
-            cr.move_to(x2, y2)
-            cr.line_to(x2 - length * math.cos(a), y2 - length * math.sin(a))
-        cr.stroke()
-
-    def draw_freehand_points(self, cr, points, color, line_width):
-        if len(points) < 2:
-            return
-        cr.set_source_rgba(*color)
-        cr.set_line_width(line_width)
-        cr.set_line_cap(cairo.LINE_CAP_ROUND)
-        cr.set_line_join(cairo.LINE_JOIN_ROUND)
-        cr.move_to(points[0][0], points[0][1])
-        for i in range(1, len(points) - 1):
-            mx = (points[i][0] + points[i+1][0]) / 2
-            my = (points[i][1] + points[i+1][1]) / 2
-            cx, cy = points[i][0], points[i][1]
-            cr.curve_to(cx, cy, cx, cy, mx, my)
-        cr.line_to(points[-1][0], points[-1][1])
-        cr.stroke()
-        cr.set_line_cap(cairo.LINE_CAP_BUTT)
-        cr.set_line_join(cairo.LINE_JOIN_MITER)
-
-    def draw_pixelate(self, cr, s):
-        x1 = int(min(s["x1"], s["x2"])); y1 = int(min(s["y1"], s["y2"]))
-        x2 = int(max(s["x1"], s["x2"])); y2 = int(max(s["y1"], s["y2"]))
-        ps = int(s.get("pixel_size", self.pixel_size))
-        if ps < 1: ps = 1
-        x1 = max(0, x1); y1 = max(0, y1)
-        x2 = min(self.image_width, x2); y2 = min(self.image_height, y2)
-        if x2 <= x1 or y2 <= y1:
-            return
-        bg = self.background_surface
-        stride = bg.get_stride()
-        data = bg.get_data()
-        bx = x1
-        while bx < x2:
-            by = y1
-            while by < y2:
-                bx2 = min(bx + ps, x2); by2 = min(by + ps, y2)
-                r_sum = g_sum = b_sum = 0; count = 0
-                for py in range(by, by2):
-                    for px in range(bx, bx2):
-                        off = py * stride + px * 4
-                        b_sum += data[off + 0]; g_sum += data[off + 1]
-                        r_sum += data[off + 2]; count += 1
-                if count > 0:
-                    r = r_sum / count / 255.0
-                    g = g_sum / count / 255.0
-                    b = b_sum / count / 255.0
-                    cr.set_source_rgb(r, g, b)
-                    cr.rectangle(bx, by, bx2 - bx, by2 - by); cr.fill()
-                by += ps
-            bx += ps
-
-    def draw_magnifier(self, cr, x1, y1, x2, y2):
-        cr.new_path()
-        size = 260
-        cr.set_source_rgba(0, 0, 0, 0.7)
-        cr.set_line_width(2 / self.zoom_level)
-        cr.arc(x2, y2, size / 2, 0, 2 * math.pi); cr.stroke()
-        cr.new_path()
-        scale = self.magnifier_scale
-        source_x = x2 - (size / 2) / scale
-        source_y = y2 - (size / 2) / scale
-        source_sz = size / scale
-        source_x = max(0, min(source_x, self.image_width  - source_sz))
-        source_y = max(0, min(source_y, self.image_height - source_sz))
-        cr.save()
-        cr.arc(x2, y2, size / 2 - 2, 0, 2 * math.pi); cr.clip()
-        cr.translate(x2, y2); cr.scale(scale, scale)
-        cr.translate(-source_x - source_sz / 2, -source_y - source_sz / 2)
-        cr.set_source_surface(self.background_surface, 0, 0); cr.paint()
-        for shape in self.shapes:
-            cr.new_path()
-            self.draw_shape(cr, shape)
-        cr.restore()
-        cr.new_path()
-        cr.set_source_rgba(1, 0, 0, 0.8)
-        cr.set_line_width(2 / self.zoom_level)
-        cr.move_to(x2, y2 - 12); cr.line_to(x2, y2 + 12)
-        cr.move_to(x2 - 12, y2); cr.line_to(x2 + 12, y2)
-        cr.stroke()
-        cr.new_path()
-
-    def _add_text(self, x, y, text):
-        shape = self._make_shape(Tool.TEXT, x, y, x, y, text=text)
         self.shapes.append(shape)
         self.undo_stack.append(shape)
         self.redo_stack.clear()
+      self.freehand_points = []
+    elif self.current_tool == Tool.PIXELATE:
+      sx, sy = self.screen_to_image_coords(self.start_x, self.start_y)
+      cx, cy = self.screen_to_image_coords(x, y)
+      if abs(cx - sx) > 4 and abs(cy - sy) > 4:
+        shape = self._make_shape(
+            Tool.PIXELATE, sx, sy, cx, cy, pixel_size=self.pixel_size
+        )
+        self.shapes.append(shape)
+        self.undo_stack.append(shape)
+        self.redo_stack.clear()
+    else:
+      sx, sy = self.screen_to_image_coords(self.start_x, self.start_y)
+      cx, cy = self.screen_to_image_coords(x, y)
+      shape = self._make_shape(self.current_tool, sx, sy, cx, cy)
+      self.shapes.append(shape)
+      self.undo_stack.append(shape)
+      self.redo_stack.clear()
+
+    self.drawing_area.queue_draw()
+
+  def on_key_pressed(self, ctrl, keyval, keycode, state):
+    keyname = Gdk.keyval_name(keyval)
+    if keyname in ("Delete", "KP_Delete", "BackSpace"):
+      if self.selected_shape is not None:
+        try:
+          self.shapes.remove(self.selected_shape)
+        except ValueError:
+          pass
+        self.selected_shape = None
+        self.moving_shape = False
         self.drawing_area.queue_draw()
+        return True
+    if keyname == "Escape":
+      if self.selected_shape is not None:
+        self.selected_shape = None
+        self.moving_shape = False
+        self.drawing_area.queue_draw()
+        return True
+    return False
 
-    def on_undo_clicked(self, btn):
-        if self.shapes:
-            self.redo_stack.append(self.shapes.pop())
-            self.drawing_area.queue_draw()
+  def on_scroll(self, ctrl, dx, dy):
+    state = ctrl.get_current_event_state()
+    if not (state & Gdk.ModifierType.CONTROL_MASK):
+      return False
+    if dy < 0:
+      self.zoom_level = min(self.max_zoom, self.zoom_level * self.zoom_factor)
+    elif dy > 0:
 
-    def on_redo_clicked(self, btn):
-        if self.redo_stack:
-            self.shapes.append(self.redo_stack.pop())
-            self.drawing_area.queue_draw()
+      self.zoom_level = max(self.min_zoom, self.zoom_level / self.zoom_factor)
+    self.update_zoom()
+    self._persist()
+    return True
 
-    def _render_to_surface(self):
-        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32,
-                                     self.image_width, self.image_height)
-        cr = cairo.Context(surface)
-        cr.new_path()
-        cr.set_source_surface(self.background_surface, 0, 0)
-        cr.paint()
-        for shape in self.shapes:
-            cr.new_path()
-            self.draw_shape(cr, shape)
-        return surface
+  def update_zoom(self):
+    w = max(1, int(self.image_width * self.zoom_level))
+    h = max(1, int(self.image_height * self.zoom_level))
+    self.drawing_area.set_size_request(w, h)
+    self.drawing_area.queue_draw()
+    self.set_title(
+        f"GuideOS Bildschirmfoto-Editor ({int(self.zoom_level*100)}%)"
+    )
 
-    def _surface_to_png_bytes(self, surface):
-        buf = io.BytesIO()
-        surface.write_to_png(buf)
-        return buf.getvalue()
+  def screen_to_image_coords(self, sx, sy):
+    ix = max(0, min(sx / self.zoom_level, self.image_width))
+    iy = max(0, min(sy / self.zoom_level, self.image_height))
+    return ix, iy
 
-    def on_save_clicked(self, btn):
-        dialog = Gtk.FileDialog()
-        dialog.set_title("Bild speichern")
-        dialog.set_initial_name(
-            f"screenshot_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png")
-        if self.save_folder and os.path.isdir(self.save_folder):
-            try:
-                dialog.set_initial_folder(
-                    Gio.File.new_for_path(self.save_folder))
-            except Exception:
-                pass
+  def _shape_bbox(self, s):
+    if s["type"] == Tool.TEXT:
+      surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
+      cr = cairo.Context(surface)
+      cr.select_font_face(
+          "Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL
+      )
+      cr.set_font_size(s.get("text_size", 24))
+      ext = cr.text_extents(s.get("text") or "")
+      x1 = s["x1"] + ext.x_bearing
+      y1 = s["y1"] + ext.y_bearing
+      return (x1, y1, x1 + ext.width, y1 + ext.height)
+    if s["type"] == Tool.FREEHAND:
+      pts = s.get("points") or []
+      if not pts:
+        return (0, 0, 0, 0)
+      xs = [p[0] for p in pts]
+      ys = [p[1] for p in pts]
+      return (min(xs), min(ys), max(xs), max(ys))
+    x1, y1, x2, y2 = s["x1"], s["y1"], s["x2"], s["y2"]
+    return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
 
-        def on_save(d, result):
-            try:
-                file = d.save_finish(result)
-            except GLib.Error as e:
-                print(f"Speichern abgebrochen: {e.message}")
-                return
-            path = file.get_path()
-            if not path.lower().endswith(".png"):
-                path += ".png"
-            self._render_to_surface().write_to_png(path)
-            print(f"✔ Gespeichert: {path}")
+  def _hit_test(self, ix, iy):
+    tol = 8 / max(self.zoom_level, 0.1)
+    for s in reversed(self.shapes):
+      bx1, by1, bx2, by2 = self._shape_bbox(s)
+      if bx1 - tol <= ix <= bx2 + tol and by1 - tol <= iy <= by2 + tol:
+        return s
+    return None
 
-        dialog.save(self, None, on_save)
+  def _move_shape(self, s, dx, dy):
+    s["x1"] += dx
+    s["y1"] += dy
+    s["x2"] += dx
+    s["y2"] += dy
+    if s["type"] == Tool.FREEHAND and s.get("points"):
+      s["points"] = [(p[0] + dx, p[1] + dy) for p in s["points"]]
 
-    def on_clipboard_clicked(self, btn):
-        try:
-            surface = self._render_to_surface()
-            data = self._surface_to_png_bytes(surface)
-            gbytes = GLib.Bytes.new(data)
-            provider = Gdk.ContentProvider.new_for_bytes("image/png", gbytes)
-            clipboard = Gdk.Display.get_default().get_clipboard()
-            clipboard.set(provider)
-            print("✔ In Zwischenablage kopiert")
-        except Exception as e:
-            print(f"✘ Fehler beim Kopieren: {e}")
+  def on_draw(self, area, cr, width, height, user_data):
+    cr.new_path()
+    cr.scale(self.zoom_level, self.zoom_level)
+    cr.set_source_surface(self.background_surface, 0, 0)
+    cr.paint()
 
-    def on_set_folder(self):
-        dialog = Gtk.FileDialog()
-        dialog.set_title("Speicherordner festlegen")
-        if self.save_folder and os.path.isdir(self.save_folder):
-            try:
-                dialog.set_initial_folder(
-                    Gio.File.new_for_path(self.save_folder))
-            except Exception:
-                pass
+    for s in self.shapes:
+      cr.new_path()
+      self.draw_shape(cr, s)
 
-        def on_folder(d, result):
-            try:
-                folder = d.select_folder_finish(result)
-            except GLib.Error as e:
-                print(f"Auswahl abgebrochen: {e.message}")
-                return
-            path = folder.get_path()
-            if path and os.path.isdir(path):
-                self.save_folder = path
-                save_save_folder(path)
-                print(f"✔ Speicherordner: {path}")
+    if self.drawing:
+      cr.new_path()
+      if self.current_tool == Tool.FREEHAND:
+        if len(self.freehand_points) > 1:
+          self.draw_freehand_points(
+              cr,
+              self.freehand_points,
+              self.current_color,
+              self.current_line_width,
+          )
+      elif self.current_tool == Tool.PIXELATE:
+        sx, sy = self.screen_to_image_coords(self.start_x, self.start_y)
+        cx, cy = self.screen_to_image_coords(self.current_x, self.current_y)
+        x = min(sx, cx)
+        y = min(sy, cy)
+        w = abs(cx - sx)
+        h = abs(cy - sy)
+        cr.set_source_rgba(1, 0.5, 0, 0.6)
+        cr.set_line_width(2 / self.zoom_level)
+        cr.set_dash([6 / self.zoom_level, 3 / self.zoom_level], 0)
+        cr.rectangle(x, y, w, h)
+        cr.stroke()
+        cr.set_dash([], 0)
+      elif self.current_tool == Tool.MAGNIFIER:
+        sx, sy = self.screen_to_image_coords(self.start_x, self.start_y)
+        cx, cy = self.screen_to_image_coords(self.current_x, self.current_y)
+        self.draw_magnifier(cr, sx, sy, cx, cy)
+      elif self.current_tool not in (None, Tool.TEXT, Tool.SELECT):
+        sx, sy = self.screen_to_image_coords(self.start_x, self.start_y)
+        cx, cy = self.screen_to_image_coords(self.current_x, self.current_y)
+        temp = self._make_shape(self.current_tool, sx, sy, cx, cy)
+        self.draw_shape(cr, temp)
 
-        dialog.select_folder(self, None, on_folder)
+    if self.selected_shape is not None:
+      cr.new_path()
+      bx1, by1, bx2, by2 = self._shape_bbox(self.selected_shape)
+      cr.save()
+      r, g, b = X11_BLUE_RGB
+      cr.set_source_rgba(r, g, b, 0.95)
+      cr.set_line_width(2 / self.zoom_level)
+      dash = max(2, 6 / self.zoom_level)
+      cr.set_dash([dash, dash * 0.6], 0)
+      pad = 4 / self.zoom_level
+      cr.rectangle(
+          bx1 - pad, by1 - pad, (bx2 - bx1) + 2 * pad, (by2 - by1) + 2 * pad
+      )
+      cr.stroke()
+      cr.restore()
 
-    def on_info(self):
-        dlg = Adw.MessageDialog(
-            transient_for=self, modal=True,
-            heading="GuideOS Bildschirmfoto-Editor",
-            body=(
-                "Werkzeuge:\n"
-                "• Linie, Rechteck, Kreis, Pfeil, Text\n"
-                "• Marker, Freihand, Verpixeln, Lupe\n\n"
-                "Auswahl / Verschieben:\n"
-                "• Auswahl-Werkzeug aktivieren (Pfeil-Symbol)\n"
-                "• Auf ein Element klicken, um es auszuwählen\n"
-                "• Mit gedrückter Maustaste verschieben\n"
-                "• Entf löscht das Element, ESC hebt die Auswahl auf\n\n"
-                "Zoom: Strg + Mausrad"))
-        dlg.add_response("close", "Schließen")
-        dlg.set_default_response("close")
-        dlg.set_close_response("close")
-        dlg.present()
+    cr.new_path()
 
-    def on_open_with_clicked(self, btn):
-        if self.installed_apps is None:
-            print("→ Suche installierte Programme…")
-            self.installed_apps = find_installed_image_apps()
-            print(f"✔ {len(self.installed_apps)} Programme gefunden")
+  def _pixbuf_to_surface(self, pixbuf):
+    w = pixbuf.get_width()
+    h = pixbuf.get_height()
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    cr = cairo.Context(surface)
+    Gdk.cairo_set_source_pixbuf(cr, pixbuf, 0, 0)
+    cr.paint()
+    return surface
 
-        popover = Gtk.Popover()
-        popover.set_parent(btn)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        box.set_margin_top(8); box.set_margin_bottom(8)
-        box.set_margin_start(8); box.set_margin_end(8)
+  def _make_shape(
+      self, tool, x1, y1, x2, y2, text=None, points=None, pixel_size=None
+  ):
+    width = (
+        float(self.tool_line_widths.get(tool, self.current_line_width))
+        if tool in LINE_WIDTH_TOOLS
+        else float(self.current_line_width)
+    )
+    return {
+        "type": tool,
+        "x1": x1,
+        "y1": y1,
+        "x2": x2,
+        "y2": y2,
+        "color": self.current_color,
+        "width": width,
+        "text": text,
+        "text_size": self.current_text_size,
+        "points": points,
+        "pixel_size": (
+            pixel_size if pixel_size is not None else self.pixel_size
+        ),
+    }
 
-        title = Gtk.Label()
-        if self.installed_apps:
-            title.set_markup(
-                f"<b>Installierte Programme ({len(self.installed_apps)})</b>")
+  def draw_shape(self, cr, s):
+    cr.set_source_rgba(*s["color"])
+    if s["type"] == Tool.PIXELATE:
+      self.draw_pixelate(cr, s)
+    elif s["type"] == Tool.FREEHAND:
+      pts = s.get("points", [])
+      if len(pts) > 1:
+        self.draw_freehand_points(cr, pts, s["color"], s["width"])
+    elif s["type"] == Tool.MARKER:
+      cr.save()
+      cr.set_operator(cairo.OPERATOR_OVER)
+      cr.set_line_width(s["width"] * 3)
+      cr.set_line_cap(cairo.LINE_CAP_ROUND)
+      cr.set_line_join(cairo.LINE_JOIN_ROUND)
+      r, g, b, _ = s["color"]
+      cr.set_source_rgba(r, g, b, 0.40)
+      cr.move_to(s["x1"], s["y1"])
+      cr.line_to(s["x2"], s["y2"])
+      cr.stroke()
+      cr.restore()
+    elif s["type"] == Tool.LINE:
+      cr.set_line_width(s["width"])
+      cr.move_to(s["x1"], s["y1"])
+      cr.line_to(s["x2"], s["y2"])
+      cr.stroke()
+    elif s["type"] == Tool.RECT:
+      cr.set_line_width(s["width"])
+      x = min(s["x1"], s["x2"])
+      y = min(s["y1"], s["y2"])
+      w = abs(s["x2"] - s["x1"])
+      h = abs(s["y2"] - s["y1"])
+      cr.rectangle(x, y, w, h)
+      cr.stroke()
+    elif s["type"] == Tool.ELLIPSE:
+      cr.set_line_width(s["width"])
+      x = (s["x1"] + s["x2"]) / 2
+      y = (s["y1"] + s["y2"]) / 2
+      rx = abs(s["x2"] - s["x1"]) / 2
+      ry = abs(s["y2"] - s["y1"]) / 2
+      if rx > 0 and ry > 0:
+        cr.save()
+        cr.translate(x, y)
+        cr.scale(rx, ry)
+        cr.arc(0, 0, 1, 0, 2 * math.pi)
+        cr.restore()
+        cr.stroke()
+    elif s["type"] == Tool.ARROW:
+      cr.set_line_width(s["width"])
+      self.draw_arrow(cr, s["x1"], s["y1"], s["x2"], s["y2"], s["width"])
+    elif s["type"] == Tool.TEXT and s["text"]:
+      cr.set_line_width(s["width"])
+      cr.select_font_face(
+          "Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL
+      )
+      cr.set_font_size(s["text_size"])
+      cr.move_to(s["x1"], s["y1"])
+      cr.show_text(s["text"])
+    cr.new_path()
+
+  def draw_arrow(self, cr, x1, y1, x2, y2, line_width=None):
+    lw = float(self.current_line_width if line_width is None else line_width)
+    cr.move_to(x1, y1)
+    cr.line_to(x2, y2)
+    cr.stroke()
+    angle = math.atan2(y2 - y1, x2 - x1)
+    length = 12 + lw
+    for da in (math.pi / 6, -math.pi / 6):
+      a = angle + da
+      cr.move_to(x2, y2)
+      cr.line_to(x2 - length * math.cos(a), y2 - length * math.sin(a))
+    cr.stroke()
+
+  def draw_freehand_points(self, cr, points, color, line_width):
+    if len(points) < 2:
+      return
+    cr.set_source_rgba(*color)
+    cr.set_line_width(line_width)
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    cr.set_line_join(cairo.LINE_CAP_ROUND)
+    cr.move_to(points[0][0], points[0][1])
+    for i in range(1, len(points) - 1):
+      mx = (points[i][0] + points[i + 1][0]) / 2
+      my = (points[i][1] + points[i + 1][1]) / 2
+      cx, cy = points[i][0], points[i][1]
+      cr.curve_to(cx, cy, cx, cy, mx, my)
+    cr.line_to(points[-1][0], points[-1][1])
+    cr.stroke()
+    cr.set_line_cap(cairo.LINE_CAP_BUTT)
+    cr.set_line_join(cairo.LINE_JOIN_MITER)
+
+  def draw_pixelate(self, cr, s):
+    x1 = int(min(s["x1"], s["x2"]))
+    y1 = int(min(s["y1"], s["y2"]))
+    x2 = int(max(s["x1"], s["x2"]))
+    y2 = int(max(s["y1"], s["y2"]))
+    ps = int(s.get("pixel_size", self.pixel_size))
+    if ps < 1:
+      ps = 1
+    x1 = max(0, x1)
+    y1 = max(0, y1)
+    x2 = min(self.image_width, x2)
+    y2 = min(self.image_height, y2)
+    if x2 <= x1 or y2 <= y1:
+      return
+    bg = self.background_surface
+    stride = bg.get_stride()
+    data = bg.get_data()
+    bx = x1
+    while bx < x2:
+      by = y1
+      while by < y2:
+        bx2 = min(bx + ps, x2)
+        by2 = min(by + ps, y2)
+        r_sum = g_sum = b_sum = 0
+        count = 0
+        for py in range(by, by2):
+          for px in range(bx, bx2):
+            off = py * stride + px * 4
+            b_sum += data[off + 0]
+            g_sum += data[off + 1]
+            r_sum += data[off + 2]
+            count += 1
+        if count > 0:
+          r = r_sum / count / 255.0
+          g = g_sum / count / 255.0
+          b = b_sum / count / 255.0
+          cr.set_source_rgb(r, g, b)
+          cr.rectangle(bx, by, bx2 - bx, by2 - by)
+          cr.fill()
+        by += ps
+      bx += ps
+
+  def draw_magnifier(self, cr, x1, y1, x2, y2):
+    cr.new_path()
+    size = 260
+    cr.set_source_rgba(0, 0, 0, 0.7)
+    cr.set_line_width(2 / self.zoom_level)
+    cr.arc(x2, y2, size / 2, 0, 2 * math.pi)
+    cr.stroke()
+    cr.new_path()
+    scale = self.magnifier_scale
+    source_x = x2 - (size / 2) / scale
+    source_y = y2 - (size / 2) / scale
+    source_sz = size / scale
+    source_x = max(0, min(source_x, self.image_width - source_sz))
+    source_y = max(0, min(source_y, self.image_height - source_sz))
+    cr.save()
+    cr.arc(x2, y2, size / 2 - 2, 0, 2 * math.pi)
+    cr.clip()
+    cr.translate(x2, y2)
+    cr.scale(scale, scale)
+    cr.translate(-source_x - source_sz / 2, -source_y - source_sz / 2)
+    cr.set_source_surface(self.background_surface, 0, 0)
+    cr.paint()
+    for shape in self.shapes:
+      cr.new_path()
+      self.draw_shape(cr, shape)
+    cr.restore()
+    cr.new_path()
+    cr.set_source_rgba(1, 0, 0, 0.8)
+    cr.set_line_width(2 / self.zoom_level)
+    cr.move_to(x2, y2 - 12)
+    cr.line_to(x2, y2 + 12)
+    cr.move_to(x2 - 12, y2)
+    cr.line_to(x2 + 12, y2)
+    cr.stroke()
+    cr.new_path()
+
+  def _add_text(self, x, y, text):
+    shape = self._make_shape(Tool.TEXT, x, y, x, y, text=text)
+    self.shapes.append(shape)
+    self.undo_stack.append(shape)
+    self.redo_stack.clear()
+    self.drawing_area.queue_draw()
+
+  def on_undo_clicked(self, btn):
+    if self.shapes:
+      self.redo_stack.append(self.shapes.pop())
+      self.drawing_area.queue_draw()
+
+  def on_redo_clicked(self, btn):
+    if self.redo_stack:
+      self.shapes.append(self.redo_stack.pop())
+      self.drawing_area.queue_draw()
+
+  def _render_to_surface(self):
+    surface = cairo.ImageSurface(
+        cairo.FORMAT_ARGB32, self.image_width, self.image_height
+    )
+    cr = cairo.Context(surface)
+    cr.new_path()
+    cr.set_source_surface(self.background_surface, 0, 0)
+    cr.paint()
+    for shape in self.shapes:
+      cr.new_path()
+      self.draw_shape(cr, shape)
+    return surface
+
+  def _surface_to_png_bytes(self, surface):
+    buf = io.BytesIO()
+    surface.write_to_png(buf)
+    return buf.getvalue()
+
+  def on_save_clicked(self, btn):
+    dialog = Gtk.FileDialog()
+    dialog.set_title("Bild speichern")
+    dialog.set_initial_name(
+        f"screenshot_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+    )
+    if self.save_folder and os.path.isdir(self.save_folder):
+      try:
+        dialog.set_initial_folder(Gio.File.new_for_path(self.save_folder))
+      except Exception:
+        pass
+
+    def on_save(d, result):
+      try:
+        file = d.save_finish(result)
+      except GLib.Error as e:
+        print(f"Speichern abgebrochen: {e.message}")
+        return
+      path = file.get_path()
+      if not path.lower().endswith(".png"):
+        path += ".png"
+      self._render_to_surface().write_to_png(path)
+      print(f"\u2714 Gespeichert: {path}")
+
+    dialog.save(self, None, on_save)
+
+  def on_clipboard_clicked(self, btn):
+    try:
+      surface = self._render_to_surface()
+      data = self._surface_to_png_bytes(surface)
+      gbytes = GLib.Bytes.new(data)
+      provider = Gdk.ContentProvider.new_for_bytes("image/png", gbytes)
+      clipboard = Gdk.Display.get_default().get_clipboard()
+      clipboard.set(provider)
+      print("\u2714 In Zwischenablage kopiert")
+    except Exception as e:
+      print(f"\u2718 Fehler beim Kopieren: {e}")
+
+  def on_set_folder(self):
+    dialog = Gtk.FileDialog()
+    dialog.set_title("Speicherordner festlegen")
+    if self.save_folder and os.path.isdir(self.save_folder):
+      try:
+        dialog.set_initial_folder(Gio.File.new_for_path(self.save_folder))
+      except Exception:
+        pass
+
+    def on_folder(d, result):
+      try:
+        folder = d.select_folder_finish(result)
+      except GLib.Error as e:
+        print(f"Auswahl abgebrochen: {e.message}")
+        return
+      path = folder.get_path()
+      if path and os.path.isdir(path):
+        self.save_folder = path
+        save_save_folder(path)
+        print(f"\u2714 Speicherordner: {path}")
+
+    dialog.select_folder(self, None, on_folder)
+
+  def on_info(self):
+    dlg = Adw.MessageDialog(
+        transient_for=self,
+        modal=True,
+        heading="GuideOS Bildschirmfoto-Editor",
+        body=(
+            "Werkzeuge:\n"
+            "\u2022 Linie, Rechteck, Kreis, Pfeil, Text\n"
+            "\u2022 Marker, Freihand, Verpixeln, Lupe\n\n"
+            "Auswahl / Verschieben:\n"
+            "\u2022 Auswahl-Werkzeug aktivieren (Pfeil-Symbol)\n"
+            "\u2022 Auf ein Element klicken, um es auszuw\u00e4hlen\n"
+            "\u2022 Mit gedr\u00fcckter Maustaste verschieben\n"
+            "\u2022 Entf l\u00f6scht das Element, ESC hebt die Auswahl auf\n\n"
+            "Zoom: Strg + Mausrad"
+        ),
+    )
+    dlg.add_response("close", "Schlie\u00dfen")
+    dlg.set_default_response("close")
+    dlg.set_close_response("close")
+    dlg.present()
+
+  def on_open_with_clicked(self, btn):
+    if self.installed_apps is None:
+      print("\u2192 Suche installierte Programme\u2026")
+      self.installed_apps = find_installed_image_apps()
+      print(f"\u2714 {len(self.installed_apps)} Programme gefunden")
+
+    popover = Gtk.Popover()
+    popover.set_parent(btn)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    box.set_margin_top(8)
+    box.set_margin_bottom(8)
+    box.set_margin_start(8)
+    box.set_margin_end(8)
+
+    title = Gtk.Label()
+    if self.installed_apps:
+      title.set_markup(
+          f"<b>Installierte Programme ({len(self.installed_apps)})</b>"
+      )
+    else:
+      title.set_markup("<b>Programm ausw\u00e4hlen</b>")
+    title.set_halign(Gtk.Align.START)
+    box.append(title)
+
+    scrolled = Gtk.ScrolledWindow()
+    scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scrolled.set_min_content_height(200)
+    scrolled.set_max_content_height(400)
+
+    apps_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+
+    if self.installed_apps:
+      for app_name, app_path, icon in sorted(
+          self.installed_apps, key=lambda x: x[0]
+      ):
+        row = Gtk.Button()
+        row.set_halign(Gtk.Align.FILL)
+        hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        hbox.set_margin_start(6)
+        hbox.set_margin_end(6)
+        if icon:
+          img = Gtk.Image.new_from_pixbuf(icon)
         else:
-            title.set_markup("<b>Programm auswählen</b>")
-        title.set_halign(Gtk.Align.START)
-        box.append(title)
+          img = Gtk.Image.new_from_icon_name("image-x-generic-symbolic")
+        hbox.append(img)
+        lbl = Gtk.Label(label=app_name)
+        lbl.set_halign(Gtk.Align.START)
+        hbox.append(lbl)
+        row.set_child(hbox)
+        row.set_tooltip_text(app_path)
+        row.connect(
+            "clicked",
+            lambda _b, cmd=app_path, nm=app_name, p=popover: self._open_with(
+                cmd, nm, p
+            ),
+        )
+        apps_box.append(row)
+    else:
+      info = Gtk.Label()
+      info.set_markup("<i>Keine bekannten Programme gefunden.</i>")
+      apps_box.append(info)
 
-        scrolled = Gtk.ScrolledWindow()
-        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scrolled.set_min_content_height(200)
-        scrolled.set_max_content_height(400)
+    scrolled.set_child(apps_box)
+    box.append(scrolled)
 
-        apps_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    if self.default_app_name:
+      last = Gtk.Label()
+      last.set_markup(f"<i>Zuletzt: {self.default_app_name}</i>")
+      last.set_halign(Gtk.Align.START)
+      box.append(last)
 
-        if self.installed_apps:
-            for app_name, app_path, icon in sorted(self.installed_apps,
-                                                    key=lambda x: x[0]):
-                row = Gtk.Button()
-                row.set_halign(Gtk.Align.FILL)
-                hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,
-                               spacing=10)
-                hbox.set_margin_start(6); hbox.set_margin_end(6)
-                if icon:
-                    img = Gtk.Image.new_from_pixbuf(icon)
-                else:
-                    img = Gtk.Image.new_from_icon_name(
-                        "image-x-generic-symbolic")
-                hbox.append(img)
-                lbl = Gtk.Label(label=app_name)
-                lbl.set_halign(Gtk.Align.START)
-                hbox.append(lbl)
-                row.set_child(hbox)
-                row.set_tooltip_text(app_path)
-                row.connect("clicked",
-                            lambda _b, cmd=app_path, nm=app_name, p=popover:
-                            self._open_with(cmd, nm, p))
-                apps_box.append(row)
-        else:
-            info = Gtk.Label()
-            info.set_markup("<i>Keine bekannten Programme gefunden.</i>")
-            apps_box.append(info)
+    popover.set_child(box)
+    popover.popup()
 
-        scrolled.set_child(apps_box)
-        box.append(scrolled)
+  def _open_with(self, command, app_name, popover):
+    popover.popdown()
+    try:
+      surface = self._render_to_surface()
+      fd, tmp = tempfile.mkstemp(suffix=".png", prefix="gs_open_")
+      os.close(fd)
+      surface.write_to_png(tmp)
+      subprocess.Popen([command, tmp])
+      save_default_app(command, app_name)
+      self.default_app_path = command
+      self.default_app_name = app_name
+      print(f"\u2192 Ge\u00f6ffnet mit {app_name}: {tmp}")
+    except Exception as e:
+      print(f"\u2718 Fehler beim \u00d6ffnen: {e}")
 
-        if self.default_app_name:
-            last = Gtk.Label()
-            last.set_markup(f"<i>Zuletzt: {self.default_app_name}</i>")
-            last.set_halign(Gtk.Align.START)
-            box.append(last)
-
-        popover.set_child(box)
-        popover.popup()
-
-    def _open_with(self, command, app_name, popover):
-        popover.popdown()
-        try:
-            surface = self._render_to_surface()
-            fd, tmp = tempfile.mkstemp(suffix=".png", prefix="gs_open_")
-            os.close(fd)
-            surface.write_to_png(tmp)
-            subprocess.Popen([command, tmp])
-            save_default_app(command, app_name)
-            self.default_app_path = command
-            self.default_app_name = app_name
-            print(f"→ Geöffnet mit {app_name}: {tmp}")
-        except Exception as e:
-            print(f"✘ Fehler beim Öffnen: {e}")
 
 # ==============================================================================
-#  COUNTDOWN-OVERLAY (Timer für Screenshots)
+#  COUNTDOWN-OVERLAY (Timer f\u00fcr Screenshots)
 # ==============================================================================
 
 
@@ -2237,7 +2448,7 @@ class StartWindow(Adw.ApplicationWindow):
     header = Adw.HeaderBar()
 
     menu = Gio.Menu()
-    menu.append("Ordner festlegen…", "win.set-folder")
+    menu.append("Ordner festlegen\u2026", "win.set-folder")
     menu.append("Info", "win.info")
     menu_btn = Gtk.MenuButton()
     menu_btn.set_icon_name("open-menu-symbolic")
@@ -2255,7 +2466,7 @@ class StartWindow(Adw.ApplicationWindow):
     self.add_action(act_info)
 
     title = Gtk.Label()
-    title.set_markup("<b>Was möchtest du aufnehmen?</b>")
+    title.set_markup("<b>Was m\u00f6chtest du aufnehmen?</b>")
     title.set_halign(Gtk.Align.CENTER)
     title.set_justify(Gtk.Justification.CENTER)
     title.set_margin_top(12)
@@ -2289,7 +2500,7 @@ class StartWindow(Adw.ApplicationWindow):
 
     btn_area = _make_mode_button(
         "view-fullscreen-symbolic",
-        "Bereich auswählen",
+        "Bereich ausw\u00e4hlen",
         "Mit der Maus aufziehen",
         suggested=True,
     )
@@ -2323,15 +2534,15 @@ class StartWindow(Adw.ApplicationWindow):
 
     info = Gtk.Label()
     info.set_markup(
-        "<small>Bereich per Maus aufziehen – wird beim Loslassen "
-        "übernommen.\nIm Editor: Strg + Mausrad zum Zoomen.</small>"
+        "<small>Bereich per Maus aufziehen \u2013 wird beim Loslassen "
+        "\u00fcbernommen.\nIm Editor: Strg + Mausrad zum Zoomen.</small>"
     )
     info.add_css_class("dim-label")
     info.set_halign(Gtk.Align.CENTER)
     info.set_justify(Gtk.Justification.CENTER)
     info.set_margin_top(4)
 
-    current_folder = load_save_folder() or "—"
+    current_folder = load_save_folder() or "\u2014"
     self.folder_label = Gtk.Label()
     self.folder_label.set_markup(
         "<small>Screenshots werden gespeichert in: "
@@ -2386,7 +2597,7 @@ class StartWindow(Adw.ApplicationWindow):
 
   def on_set_folder_clicked(self, btn):
     dialog = Gtk.FileDialog()
-    dialog.set_title("Standard-Ordner für Screenshots festlegen")
+    dialog.set_title("Standard-Ordner f\u00fcr Screenshots festlegen")
     current = load_save_folder()
     if current and os.path.isdir(current):
       try:
@@ -2407,7 +2618,7 @@ class StartWindow(Adw.ApplicationWindow):
             "<small>Screenshots werden gespeichert in: "
             f"<tt>{path}</tt></small>"
         )
-        print(f"✔ Standard-Speicherordner: {path}")
+        print(f"\u2714 Standard-Speicherordner: {path}")
 
     dialog.select_folder(self, None, on_folder)
 
@@ -2417,17 +2628,17 @@ class StartWindow(Adw.ApplicationWindow):
         modal=True,
         heading="GuideOS Bildschirmfoto-Editor",
         body=(
-            "Bereich auswählen:\n"
-            "• Mit der Maus einen Bereich aufziehen\n"
-            "• Auswahl wird beim Loslassen direkt übernommen\n"
-            "• ESC bricht ab\n\n"
+            "Bereich ausw\u00e4hlen:\n"
+            "\u2022 Mit der Maus einen Bereich aufziehen\n"
+            "\u2022 Auswahl wird beim Loslassen direkt \u00fcbernommen\n"
+            "\u2022 ESC bricht ab\n\n"
             "Ganzer Bildschirm:\n"
-            "• Nimmt alle Monitore zusammen auf\n\n"
+            "\u2022 Nimmt alle Monitore zusammen auf\n\n"
             "Timer:\n"
-            "• 0 / 3 / 5 / 10 Sekunden Verzögerung"
+            "\u2022 0 / 3 / 5 / 10 Sekunden Verz\u00f6gerung"
         ),
     )
-    dlg.add_response("close", "Schließen")
+    dlg.add_response("close", "Schlie\u00dfen")
     dlg.set_default_response("close")
     dlg.set_close_response("close")
     dlg.present()
@@ -2477,11 +2688,11 @@ class StartWindow(Adw.ApplicationWindow):
       self.present()
       self.grab_focus()
     except Exception as e:
-      print(f"⚠ return_from_editor: {e}")
+      print(f"\u26a0 return_from_editor: {e}")
 
   def _open_editor(self, pixbuf):
     if pixbuf is None:
-      print("✘ Aufnahme fehlgeschlagen")
+      print("\u2718 Aufnahme fehlgeschlagen")
       self.set_visible(True)
       self.present()
       return
@@ -2495,7 +2706,7 @@ class StartWindow(Adw.ApplicationWindow):
           on_back=self.return_from_editor,
       )
     except Exception as e:
-      print(f"✘ Editor konnte nicht geöffnet werden: {e}")
+      print(f"\u2718 Editor konnte nicht ge\u00f6ffnet werden: {e}")
       self.set_visible(True)
       self.present()
       return
@@ -2538,8 +2749,8 @@ class StartWindow(Adw.ApplicationWindow):
 
         x, y, w, h = rect
         print(
-            f"→ Auswahl (Overlay): x={x} y={y} w={w} h={h} (Fläche"
-            f" {area_w}×{area_h})"
+            f"\u2192 Auswahl (Overlay): x={x} y={y} w={w} h={h} (Fl\u00e4che"
+            f" {area_w}\u00d7{area_h})"
         )
 
         def _do_capture():
@@ -2556,7 +2767,7 @@ class StartWindow(Adw.ApplicationWindow):
                 )
                 if pb is not None:
                   print(
-                      "✔ Aufnahme (Wayland Bereich):"
+                      "\u2714 Aufnahme (Wayland Bereich):"
                       f" {pb.get_width()}x{pb.get_height()}"
                   )
               else:
@@ -2576,7 +2787,7 @@ class StartWindow(Adw.ApplicationWindow):
                 )
               self._open_editor(pb)
             except Exception as e:
-              print(f"✘ Fehler bei der Bereichsaufnahme: {e}")
+              print(f"\u2718 Fehler bei der Bereichsaufnahme: {e}")
               self.set_visible(True)
               self.present()
             return False
@@ -2600,7 +2811,7 @@ class StartWindow(Adw.ApplicationWindow):
           pb = ScreenshotEngine.capture_fullscreen()
           self._open_editor(pb)
         except Exception as e:
-          print(f"✘ Fehler bei der Vollbildaufnahme: {e}")
+          print(f"\u2718 Fehler bei der Vollbildaufnahme: {e}")
           self.set_visible(True)
           self.present()
         return False
