@@ -2,7 +2,7 @@
 
 Ein benutzerfreundliches Werkzeug zum Erstellen, Bearbeiten und Speichern von Bildschirmfotos unter Linux. Der GuideOS Bildschirmfoto-Editor basiert auf Python, GTK4 und libadwaita und bietet neben verschiedenen Aufnahmeoptionen auch praktische Werkzeuge zur nachträglichen Bearbeitung.
 
-## Version: 3.2-0
+## Version: 3.2-4
 
 ## Entwickler: evilware666 & Helga (KI Assistent)
 
@@ -10,11 +10,10 @@ Ein benutzerfreundliches Werkzeug zum Erstellen, Bearbeiten und Speichern von Bi
 
 ## Funktionen
 
-Der Bildschirmfoto-Editor bietet drei Aufnahmemöglichkeiten:
+Der Bildschirmfoto-Editor bietet zwei Aufnahmemöglichkeiten:
 
 - **Bereich auswählen:** Einen beliebigen Bildschirmbereich mit der Maus markieren.
 - **Ganzer Bildschirm:** Den gesamten Bildschirm aufnehmen.
-- **Aktives Fenster:** Das nach dem Ausblenden des Editors fokussierte Fenster inklusive Fensterdekoration aufnehmen (unter X11 und GNOME Wayland).
 
 Zusätzlich steht ein Timer mit folgenden Verzögerungen zur Verfügung:
 
@@ -141,7 +140,6 @@ Zusätzliche Programme für die Bildschirmaufnahme:
 | Programm | Verwendung |
 |---|---|
 | ImageMagick | Bildschirmaufnahmen unter X11 |
-| xdotool | Ermitteln des aktiven Fensters unter X11 |
 | xwininfo | Ermitteln der Fenstergeometrie unter X11 |
 | gdbus | GNOME-Shell-Aufnahmen unter Wayland |
 | grim | Optionaler Wayland-Fallback |
